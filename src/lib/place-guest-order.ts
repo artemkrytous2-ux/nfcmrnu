@@ -1,0 +1,387 @@
+import {
+  guestOrderRateBucketKey,
+  guestOrderRequestHash,
+  guestOrderVenueRateBucketKey,
+} from "@/lib/guest-order-request-hash";
+import { createServiceRoleClient } from "@/lib/supabase-service-role";
+import { PUBLIC_MENU_SLUG_PATTERN } from "@/lib/public-menu";
+import { turnstileConfigured, verifyTurnstileToken } from "@/lib/turnstile";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const IDEMPOTENCY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const PHONE_RATE_MAX = 8;
+const VENUE_RATE_MAX = 40;
+const RATE_WINDOW_SEC = 60;
+
+export type PlaceGuestOrderInput = {
+  slug: string;
+  idempotencyKey: string;
+  pickup: string;
+  pickupTime: string;
+  customerName: string;
+  customerPhone: string;
+  comment: string;
+  channel: string;
+  items: { productId: string; quantity: number }[];
+  turnstileToken?: string;
+};
+
+export type GuestOrderResult = {
+  orderId: string;
+  orderCode: string;
+  total: number;
+  venueName: string;
+  orderPhone: string;
+  channel: "telegram" | "max";
+  items: { name: string; unitPrice: number; quantity: number }[];
+  replay: boolean;
+};
+
+export type PlaceGuestOrderResult =
+  | { ok: true; order: GuestOrderResult }
+  | { ok: false; status: number; message: string };
+
+type BusinessRow = {
+  id: string;
+  name: string;
+  order_phone: string | null;
+  is_published: boolean;
+  status: string;
+  is_blocked: boolean;
+  order_enabled: boolean | null;
+  telegram_enabled: boolean;
+  max_enabled: boolean;
+};
+
+export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<PlaceGuestOrderResult> {
+  const slug = input.slug.trim().toLowerCase();
+  if (!PUBLIC_MENU_SLUG_PATTERN.test(slug)) {
+    return { ok: false, status: 404, message: "Заведение не найдено" };
+  }
+
+  const idempotencyKey = input.idempotencyKey.trim().toLowerCase();
+  if (!IDEMPOTENCY_RE.test(idempotencyKey)) {
+    return { ok: false, status: 400, message: "Некорректный ключ запроса" };
+  }
+
+  const parsed = parsePayload(input);
+  if (!parsed.ok) return parsed;
+
+  const admin = createServiceRoleClient();
+  if (!admin) {
+    return { ok: false, status: 503, message: "Сервер заказов временно недоступен" };
+  }
+
+  const { data: business, error: businessError } = await admin
+    .from("businesses")
+    .select(
+      "id, name, order_phone, is_published, status, is_blocked, order_enabled, telegram_enabled, max_enabled",
+    )
+    .eq("slug", slug)
+    .maybeSingle();
+
+  if (businessError) {
+    return { ok: false, status: 503, message: "Не удалось проверить заведение" };
+  }
+
+  const venue = business as BusinessRow | null;
+  if (!venue?.id) {
+    return { ok: false, status: 404, message: "Заведение не найдено" };
+  }
+  if (!venue.is_published || venue.is_blocked) {
+    return { ok: false, status: 404, message: "Заведение не найдено" };
+  }
+  if (venue.status !== "active") {
+    return {
+      ok: false,
+      status: 400,
+      message:
+        venue.status === "demo"
+          ? "Онлайн-заказ в базу для демо-заведения пока недоступен. Дождитесь активации."
+          : "Заведение сейчас не принимает онлайн-заказы",
+    };
+  }
+  if (venue.order_enabled === false) {
+    return { ok: false, status: 400, message: "Заведение временно не принимает заказы" };
+  }
+  if (parsed.value.channel === "telegram" && !venue.telegram_enabled) {
+    return { ok: false, status: 400, message: "Telegram для этого заведения выключен" };
+  }
+  if (parsed.value.channel === "max" && !venue.max_enabled) {
+    return { ok: false, status: 400, message: "MAX для этого заведения выключен" };
+  }
+
+  const requestHash = guestOrderRequestHash(parsed.value);
+
+  // Replay без CAPTCHA: ключ уже есть и хэш совпадает.
+  const existing = await lookupIdempotentOrder(admin, venue.id, idempotencyKey);
+  if (existing === "missing-table") {
+    return {
+      ok: false,
+      status: 503,
+      message: "Заказы временно недоступны: не применена миграция идемпотентности",
+    };
+  }
+  if (existing && existing.requestHash !== requestHash) {
+    return { ok: false, status: 409, message: "Ключ запроса уже использован для другого заказа" };
+  }
+
+  const isReplay = Boolean(existing && existing.requestHash === requestHash);
+  if (!isReplay) {
+    if (!turnstileConfigured()) {
+      return {
+        ok: false,
+        status: 503,
+        message: "Проверка безопасности не настроена на сервере",
+      };
+    }
+    const captcha = await verifyTurnstileToken(input.turnstileToken ?? "");
+    if (!captcha.ok) {
+      return { ok: false, status: 403, message: captcha.message };
+    }
+  }
+
+  const { data: placedRaw, error: placeError } = await admin.rpc("place_guest_order_idempotent", {
+    p_business_id: venue.id,
+    p_pickup: parsed.value.pickup,
+    p_pickup_time: parsed.value.pickup === "time" ? parsed.value.pickupTime : "",
+    p_customer_name: parsed.value.customerName,
+    p_customer_phone: parsed.value.customerPhone,
+    p_comment: parsed.value.comment,
+    p_channel: parsed.value.channel,
+    p_items: parsed.value.items.map((item) => ({
+      product_id: item.productId,
+      quantity: item.quantity,
+    })),
+    p_idempotency_key: idempotencyKey,
+    p_request_hash: requestHash,
+    p_rate_bucket_key: guestOrderRateBucketKey(parsed.value.customerPhone, slug),
+    p_rate_max_requests: PHONE_RATE_MAX,
+    p_rate_window_seconds: RATE_WINDOW_SEC,
+    p_venue_rate_bucket_key: guestOrderVenueRateBucketKey(venue.id),
+    p_venue_rate_max_requests: VENUE_RATE_MAX,
+    p_venue_rate_window_seconds: RATE_WINDOW_SEC,
+  });
+
+  if (placeError) {
+    if (isMissingRpc(placeError.message)) {
+      return {
+        ok: false,
+        status: 503,
+        message: "Заказы временно недоступны: не применена миграция идемпотентности",
+      };
+    }
+    const message = mapPlaceOrderError(placeError.message);
+    const status = /слишком много запросов/i.test(message)
+      ? 429
+      : /уже использован для другого заказа/i.test(message)
+        ? 409
+        : message === "Заведение не найдено"
+          ? 404
+          : 400;
+    return { ok: false, status, message };
+  }
+
+  const placed = parsePlacedPayload(placedRaw);
+  if (!placed) {
+    return { ok: false, status: 500, message: "Не удалось создать заказ" };
+  }
+
+  const details = await loadOrderDetails(admin, placed.orderId);
+  if (!details) {
+    return {
+      ok: true,
+      order: {
+        orderId: placed.orderId,
+        orderCode: shortOrderCode(placed.orderId),
+        total: 0,
+        venueName: venue.name.trim() || slug,
+        orderPhone: typeof venue.order_phone === "string" ? venue.order_phone : "",
+        channel: parsed.value.channel,
+        items: [],
+        replay: placed.replay,
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    order: {
+      orderId: placed.orderId,
+      orderCode: shortOrderCode(placed.orderId),
+      total: details.total,
+      venueName: venue.name.trim() || slug,
+      orderPhone: typeof venue.order_phone === "string" ? venue.order_phone : "",
+      channel: parsed.value.channel,
+      items: details.items,
+      replay: placed.replay,
+    },
+  };
+}
+
+async function lookupIdempotentOrder(
+  admin: NonNullable<ReturnType<typeof createServiceRoleClient>>,
+  businessId: string,
+  idempotencyKey: string,
+): Promise<{ orderId: string; requestHash: string } | null | "missing-table"> {
+  const { data, error } = await admin
+    .from("guest_order_requests")
+    .select("order_id, request_hash")
+    .eq("business_id", businessId)
+    .eq("idempotency_key", idempotencyKey)
+    .maybeSingle();
+
+  if (error) {
+    if (/does not exist|schema cache|Could not find the table/i.test(error.message)) {
+      return "missing-table";
+    }
+    return null;
+  }
+  if (!data || typeof data.order_id !== "string" || typeof data.request_hash !== "string") {
+    return null;
+  }
+  return { orderId: data.order_id, requestHash: data.request_hash };
+}
+
+async function loadOrderDetails(
+  admin: NonNullable<ReturnType<typeof createServiceRoleClient>>,
+  orderId: string,
+) {
+  const { data: orderRow, error: orderError } = await admin
+    .from("orders")
+    .select("id, total")
+    .eq("id", orderId)
+    .maybeSingle();
+  if (orderError || !orderRow || typeof orderRow.total !== "number") return null;
+
+  const { data: itemRows, error: itemsError } = await admin
+    .from("order_items")
+    .select("product_name, unit_price, quantity")
+    .eq("order_id", orderId)
+    .order("product_name", { ascending: true });
+  if (itemsError || !Array.isArray(itemRows) || itemRows.length === 0) return null;
+
+  return {
+    total: orderRow.total,
+    items: itemRows.map((row) => ({
+      name: String(row.product_name ?? "").trim() || "Позиция",
+      unitPrice: Number(row.unit_price) || 0,
+      quantity: Number(row.quantity) || 0,
+    })),
+  };
+}
+
+function parsePlacedPayload(raw: unknown): { orderId: string; replay: boolean } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Record<string, unknown>;
+  const orderId = typeof row.order_id === "string" ? row.order_id : "";
+  if (!UUID_RE.test(orderId)) return null;
+  return { orderId, replay: row.replay === true };
+}
+
+type ParsedPayload = {
+  pickup: "now" | "soon" | "time";
+  pickupTime: string;
+  customerName: string;
+  customerPhone: string;
+  comment: string;
+  channel: "telegram" | "max";
+  items: { productId: string; quantity: number }[];
+};
+
+function parsePayload(
+  input: PlaceGuestOrderInput,
+): { ok: true; value: ParsedPayload } | { ok: false; status: number; message: string } {
+  if (input.pickup !== "now" && input.pickup !== "soon" && input.pickup !== "time") {
+    return { ok: false, status: 400, message: "Неверное время получения" };
+  }
+
+  const pickupTime = input.pickupTime.trim();
+  if (input.pickup === "time" && !pickupTime) {
+    return { ok: false, status: 400, message: "Укажите время" };
+  }
+  if (pickupTime.length > 40) {
+    return { ok: false, status: 400, message: "Укажите время" };
+  }
+
+  const customerName = input.customerName.trim();
+  if (customerName.length < 2 || customerName.length > 80) {
+    return { ok: false, status: 400, message: "Укажите имя" };
+  }
+
+  const customerPhone = input.customerPhone.trim();
+  const digits = customerPhone.replace(/\D/g, "");
+  if (customerPhone.length < 11 || customerPhone.length > 20 || digits.length < 11) {
+    return { ok: false, status: 400, message: "Укажите телефон" };
+  }
+
+  const comment = input.comment.trim();
+  if (comment.length > 500) {
+    return { ok: false, status: 400, message: "Слишком длинный комментарий" };
+  }
+
+  if (input.channel !== "telegram" && input.channel !== "max") {
+    return { ok: false, status: 400, message: "Выберите Telegram или MAX" };
+  }
+
+  if (!Array.isArray(input.items) || input.items.length < 1 || input.items.length > 30) {
+    return { ok: false, status: 400, message: "В заказе должно быть от 1 до 30 позиций" };
+  }
+
+  const merged = new Map<string, number>();
+  for (const item of input.items) {
+    const productId = typeof item.productId === "string" ? item.productId.trim().toLowerCase() : "";
+    if (!UUID_RE.test(productId)) {
+      return { ok: false, status: 400, message: "Товар недоступен" };
+    }
+    const quantity = Number(item.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
+      return { ok: false, status: 400, message: "Неверное количество" };
+    }
+    const next = (merged.get(productId) ?? 0) + quantity;
+    if (next > 99) {
+      return { ok: false, status: 400, message: "Неверное количество" };
+    }
+    merged.set(productId, next);
+  }
+
+  return {
+    ok: true,
+    value: {
+      pickup: input.pickup,
+      pickupTime,
+      customerName,
+      customerPhone,
+      comment,
+      channel: input.channel,
+      items: [...merged.entries()].map(([productId, quantity]) => ({ productId, quantity })),
+    },
+  };
+}
+
+function shortOrderCode(orderId: string) {
+  return orderId.replace(/-/g, "").slice(0, 8).toUpperCase();
+}
+
+function mapPlaceOrderError(message: string) {
+  const text = message.trim();
+  if (!text) return "Не удалось создать заказ";
+  if (/слишком много запросов/i.test(text)) {
+    return "Слишком много запросов. Подождите минуту и попробуйте снова.";
+  }
+  if (/ключ запроса уже использован/i.test(text)) return "Ключ запроса уже использован для другого заказа";
+  if (/некорректный ключ/i.test(text)) return "Некорректный ключ запроса";
+  if (/заведение не найдено/i.test(text)) return "Заведение не найдено";
+  if (/telegram/i.test(text)) return "Telegram для этого заведения выключен";
+  if (/\bmax\b/i.test(text)) return "MAX для этого заведения выключен";
+  if (/товар недоступен/i.test(text)) return "Товар недоступен";
+  if (/неверное количество/i.test(text)) return "Неверное количество";
+  if (/укажите/i.test(text) || /неверное время/i.test(text) || /слишком/i.test(text)) return text;
+  if (/в заказе должно быть/i.test(text)) return text;
+  return "Не удалось создать заказ";
+}
+
+function isMissingRpc(message: string) {
+  return /could not find the function|schema cache|does not exist|PGRST202/i.test(message);
+}

@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { formatPrice, type Dish, type Venue } from "@/lib/menu";
+import { TurnstileWidget, resetTurnstile } from "@/components/turnstile-widget";
 import {
   availableChannels,
   buildOrderMessage,
@@ -12,6 +13,7 @@ import {
   channelLabel,
   formatPhone,
   lineTotal,
+  newGuestOrderIdempotencyKey,
   phoneDigits,
   venueContacts,
   type CartLine,
@@ -19,13 +21,24 @@ import {
   type Pickup,
 } from "@/lib/order";
 
+const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() || "";
+
 const pickupOptions: { id: Pickup; label: string }[] = [
   { id: "now", label: "Сейчас" },
   { id: "soon", label: "Через 30 мин" },
   { id: "time", label: "Ко времени" },
 ];
 
+type PlacedOrderInfo = {
+  orderCode: string;
+  message: string;
+  channel: OrderChannel;
+  orderPhone: string;
+  messengerOpened: boolean;
+};
+
 export function OrderCart({
+  slug,
   dishes,
   venue,
   quantities,
@@ -33,6 +46,7 @@ export function OrderCart({
   onClear,
   callHref = "",
 }: {
+  slug: string;
   dishes: Dish[];
   venue: Venue;
   quantities: Record<string, number>;
@@ -47,8 +61,11 @@ export function OrderCart({
   const [comment, setComment] = useState("");
   const [channel, setChannel] = useState<OrderChannel | "">("");
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState(false);
+  const [placed, setPlaced] = useState<PlacedOrderInfo | null>(null);
   const [barHidden, setBarHidden] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const idempotencyKeyRef = useRef<string | null>(null);
 
   const channels = availableChannels(venue.channels, venue.orderEnabled !== false);
   const lines = useMemo<CartLine[]>(() => {
@@ -66,6 +83,28 @@ export function OrderCart({
     if (channel && !channels.includes(channel)) setChannel("");
   }, [channel, channels]);
 
+  const orderFingerprint = useMemo(
+    () =>
+      JSON.stringify({
+        pickup,
+        pickupTime,
+        name: name.trim(),
+        phone: phone.trim(),
+        comment: comment.trim(),
+        channel,
+        quantities,
+      }),
+    [pickup, pickupTime, name, phone, comment, channel, quantities],
+  );
+  const orderFingerprintRef = useRef(orderFingerprint);
+
+  // Смена состава/контактов → новый ключ. Тот же состав при сетевом повторе ключ сохраняет.
+  useEffect(() => {
+    if (orderFingerprintRef.current === orderFingerprint) return;
+    orderFingerprintRef.current = orderFingerprint;
+    idempotencyKeyRef.current = null;
+  }, [orderFingerprint]);
+
   useEffect(() => {
     const target = document.getElementById("order");
     if (!target) return;
@@ -81,7 +120,22 @@ export function OrderCart({
     document.getElementById("order")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const submit = () => {
+  const openMessenger = (info: { channel: OrderChannel; orderPhone: string; message: string }) => {
+    const link = messengerLink(info.channel, info.orderPhone, info.message);
+    const opened = window.open(link, "_blank", "noopener,noreferrer");
+    if (!opened) {
+      try {
+        window.location.assign(link);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const submit = async () => {
+    if (pending) return;
     if (lines.length === 0) {
       setError("Добавьте хотя бы одно блюдо");
       return;
@@ -103,23 +157,118 @@ export function OrderCart({
       return;
     }
 
-    const text = buildOrderMessage({
-      venueName: venue.name,
-      lines,
-      total,
-      pickup,
-      pickupTime,
-      name,
-      phone,
-      comment,
-      channel,
-      destinationPhone: venue.orderPhone,
-    });
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = newGuestOrderIdempotencyKey();
+    }
+
     setError("");
-    setMessage(text);
-    const link = messengerLink(channel, venue.orderPhone, text);
-    const opened = window.open(link, "_blank", "noopener,noreferrer");
-    if (!opened) window.location.assign(link);
+    setPending(true);
+
+    try {
+      const response = await fetch(`/api/m/${encodeURIComponent(slug)}/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idempotencyKey: idempotencyKeyRef.current,
+          pickup,
+          pickupTime,
+          customerName: name,
+          customerPhone: phone,
+          comment,
+          channel,
+          items: lines.map((line) => ({ productId: line.id, quantity: line.quantity })),
+          // Для replay сервер сам пропустит CAPTCHA; токен нужен только новому create.
+          turnstileToken,
+        }),
+      });
+
+      const payload = (await response.json().catch(() => null)) as
+        | {
+            ok?: boolean;
+            message?: string;
+            orderCode?: string;
+            total?: number;
+            venueName?: string;
+            orderPhone?: string;
+            channel?: OrderChannel;
+            items?: { name: string; unitPrice: number; quantity: number }[];
+          }
+        | null;
+
+      if (response.status === 409) {
+        idempotencyKeyRef.current = null;
+        setTurnstileToken("");
+        resetTurnstile();
+        setError(payload?.message?.trim() || "Измените заказ и отправьте снова.");
+        return;
+      }
+
+      if (response.status === 429) {
+        setTurnstileToken("");
+        resetTurnstile();
+        setError(payload?.message?.trim() || "Слишком много запросов. Подождите минуту.");
+        return;
+      }
+
+      if (response.status === 403) {
+        setTurnstileToken("");
+        resetTurnstile();
+        setError(payload?.message?.trim() || "Подтвердите, что вы не робот");
+        return;
+      }
+
+      if (!response.ok || !payload?.ok || !payload.orderCode || typeof payload.total !== "number") {
+        // Сетевой повтор с тем же ключом безопасен; CAPTCHA на replay не нужна.
+        setTurnstileToken("");
+        resetTurnstile();
+        setError(payload?.message?.trim() || "Не удалось сохранить заказ. Попробуйте ещё раз.");
+        return;
+      }
+
+      const serverChannel = payload.channel === "max" || payload.channel === "telegram" ? payload.channel : channel;
+      const serverLines: CartLine[] = Array.isArray(payload.items)
+        ? payload.items.map((item, index) => ({
+            id: `server-${index}`,
+            name: item.name,
+            price: item.unitPrice,
+            quantity: item.quantity,
+          }))
+        : lines;
+
+      const text = buildOrderMessage({
+        venueName: payload.venueName?.trim() || venue.name,
+        lines: serverLines,
+        total: payload.total,
+        pickup,
+        pickupTime,
+        name,
+        phone,
+        comment,
+        channel: serverChannel,
+        destinationPhone: payload.orderPhone?.trim() || venue.orderPhone,
+        orderCode: payload.orderCode,
+      });
+
+      const messengerOpened = openMessenger({
+        channel: serverChannel,
+        orderPhone: payload.orderPhone?.trim() || venue.orderPhone,
+        message: text,
+      });
+
+      setPlaced({
+        orderCode: payload.orderCode,
+        message: text,
+        channel: serverChannel,
+        orderPhone: payload.orderPhone?.trim() || venue.orderPhone,
+        messengerOpened,
+      });
+      setTurnstileToken("");
+      onClear();
+    } catch {
+      setError("Нет связи с сервером. Проверьте интернет и нажмите ещё раз — заказ не продублируется.");
+    } finally {
+      setPending(false);
+    }
   };
 
   return (
@@ -231,13 +380,22 @@ export function OrderCart({
           )}
         </div>
 
+        {TURNSTILE_SITE_KEY ? (
+          <TurnstileWidget siteKey={TURNSTILE_SITE_KEY} onToken={setTurnstileToken} />
+        ) : (
+          <p className="mt-4 text-sm leading-6 text-muted">
+            Защита оформления заказа ещё не настроена. Заказ временно может быть недоступен.
+          </p>
+        )}
+
         {error ? <p className="menu-danger mt-4 text-sm">{error}</p> : null}
         <button
           type="button"
-          onClick={submit}
-          className="menu-on-accent mt-5 flex h-14 w-full items-center justify-center rounded-full bg-accent text-[17px] font-semibold"
+          onClick={() => void submit()}
+          disabled={pending || Boolean(placed)}
+          className="menu-on-accent mt-5 flex h-14 w-full items-center justify-center rounded-full bg-accent text-[17px] font-semibold disabled:opacity-60"
         >
-          Отправить заказ
+          {pending ? "Сохраняем заказ…" : placed ? `Заказ № ${placed.orderCode} принят` : "Отправить заказ"}
         </button>
         {callHref ? (
           <a
@@ -248,27 +406,45 @@ export function OrderCart({
           </a>
         ) : null}
 
-        {message ? (
+        {placed ? (
           <div className="mt-5 rounded-2xl border border-line bg-background p-4">
-            <p className="text-sm text-accent">Сообщение для {channel ? channelLabel[channel] : "отправки"} готово</p>
+            <p className="text-sm text-accent">Заказ № {placed.orderCode} сохранён</p>
             <p className="mt-2 text-sm leading-6 text-muted">
-              Мессенджер открыт с этим текстом. В Telegram это чат номера {venue.orderPhone}. В MAX текст уже набран, чат выбирается в приложении.
+              {placed.messengerOpened
+                ? `Мессенджер открыт с текстом заказа. В Telegram это чат номера ${placed.orderPhone || venue.orderPhone}. В MAX текст уже набран, чат выбирается в приложении.`
+                : `Заказ уже в системе заведения. Не удалось автоматически открыть ${channelLabel[placed.channel]} — скопируйте текст ниже и отправьте кассиру вручную.`}
             </p>
-            <pre className="mt-4 whitespace-pre-wrap font-sans text-sm leading-6">{message}</pre>
+            <pre className="mt-4 whitespace-pre-wrap font-sans text-sm leading-6">{placed.message}</pre>
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">
               <button
                 type="button"
-                onClick={() => void navigator.clipboard.writeText(message)}
+                onClick={() => void navigator.clipboard.writeText(placed.message)}
                 className="h-11 rounded-full border border-line px-4 text-sm"
               >
                 Скопировать
               </button>
               <button
                 type="button"
+                onClick={() =>
+                  openMessenger({
+                    channel: placed.channel,
+                    orderPhone: placed.orderPhone || venue.orderPhone,
+                    message: placed.message,
+                  })
+                }
+                className="h-11 rounded-full border border-line px-4 text-sm"
+              >
+                Открыть {channelLabel[placed.channel]}
+              </button>
+              <button
+                type="button"
                 onClick={() => {
-                  onClear();
-                  setMessage("");
+                  idempotencyKeyRef.current = null;
+                  setPlaced(null);
                   setComment("");
+                  setError("");
+                  setTurnstileToken("");
+                  resetTurnstile();
                 }}
                 className="h-11 rounded-full border border-line px-4 text-sm"
               >

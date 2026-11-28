@@ -38,6 +38,8 @@
 51-business-subscriptions.sql            ← activation_requests + businesses + is_superadmin
 52-activation-media-bucket.sql           ← activation_requests (+ is_superadmin)
                                          (только bucket activation-media)
+53 / 54                                  ← messages / subscription events (если нужны)
+55-guest-order-idempotency.sql           ← place_order + orders (идемпотентность гостевых заказов)
 ```
 
 ## Порядок запуска
@@ -50,7 +52,8 @@
 | 4 | `30-portfolio-table.sql` | Если нет таблицы `portfolio_photos`. |
 | 5 | `40-storage-menu-photos-widen.sql` | Если preflight: нет папки в политиках / WARN по путям. |
 | 6 | `50` → `51` → `52` | Если нет заявок / подписок / bucket activation-media. |
-| 7 | Повтор `00-preflight.sql` | Контроль: критичных MISSING не должно остаться. |
+| 7 | `55-guest-order-idempotency.sql` | Перед публикацией серверных гостевых заказов (идемпотентность + rate limit; revoke anon на `place_order`). |
+| 8 | Повтор `00-preflight.sql` | Контроль: критичных MISSING не должно остаться. |
 
 ## Что сознательно НЕ входит в этот контур
 

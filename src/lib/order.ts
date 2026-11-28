@@ -22,6 +22,7 @@ export type OrderDraft = {
   comment: string;
   channel: OrderChannel;
   destinationPhone: string;
+  orderCode?: string;
 };
 
 export const CART_STORAGE_KEY = "nfcmenu.cart.v1";
@@ -97,9 +98,12 @@ export function buildOrderMessage(order: OrderDraft) {
     .join("\n");
   const comment = order.comment.trim() ? order.comment.trim() : "нет";
 
+  const header = order.orderCode
+    ? [order.venueName, `Новый заказ · № ${order.orderCode}`]
+    : [order.venueName, "Новый заказ"];
+
   return [
-    order.venueName,
-    "Новый заказ",
+    ...header,
     "",
     items,
     "",
@@ -111,6 +115,17 @@ export function buildOrderMessage(order: OrderDraft) {
     `Комментарий: ${comment}`,
     `Куда отправить: личные сообщения ${order.destinationPhone}, ${channelLabel[order.channel]}`,
   ].join("\n");
+}
+
+export function newGuestOrderIdempotencyKey() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
+    const rand = (Math.random() * 16) | 0;
+    const value = char === "x" ? rand : (rand & 0x3) | 0x8;
+    return value.toString(16);
+  });
 }
 
 export function messengerLink(channel: OrderChannel, phone: string, message: string) {

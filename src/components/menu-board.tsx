@@ -170,6 +170,7 @@ export function MenuBoard({
 
       {ready && menu && ordersEnabled ? (
         <OrderCart
+          slug={cartScope}
           dishes={menu.dishes}
           venue={menu.venue}
           quantities={cart.quantities}

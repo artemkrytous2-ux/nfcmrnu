@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Eye, EyeOff, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { DishPhoto } from "@/components/dish-photo";
 import { OwnerMessages } from "@/components/owner-messages";
+import { OwnerTelegramNotifications } from "@/components/owner-telegram-notifications";
 import { formatPrice, readImageFile, SUB_DESCRIPTION_MAX, type Dish, type Venue } from "@/lib/menu";
 import { formatPhone } from "@/lib/order";
 import { menuPhotoUrl } from "@/lib/photos";
@@ -1132,6 +1133,7 @@ function MenuEditor({
           onSaveIcon={setPwaIcon}
           onDeleteIcon={deletePwaIcon}
         />
+        <OwnerTelegramNotifications />
       </div>
     );
   }

@@ -1,0 +1,306 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { sendTelegramMessage } from "@/lib/telegram-bot-api";
+
+const TELEGRAM_TEXT_MAX = 3900;
+const DEFAULT_LIMIT = 40;
+const DEFAULT_TIMEOUT_SEC = 60;
+const DEFAULT_MAX_ATTEMPTS = 8;
+
+type ClaimedJob = {
+  job_id: string;
+  claim_token: string;
+  business_id: string;
+  order_id: string;
+  recipient_id: string;
+  event_type: string;
+  attempt_count: number;
+};
+
+type OrderRow = {
+  id: string;
+  business_id: string;
+  pickup: string;
+  pickup_time: string | null;
+  customer_name: string;
+  customer_phone: string;
+  comment: string;
+  channel: string;
+  total: number;
+};
+
+type OrderItemRow = {
+  product_name: string;
+  unit_price: number;
+  quantity: number;
+};
+
+type RecipientRow = {
+  id: string;
+  external_chat_id: string;
+  active: boolean;
+  label: string;
+};
+
+export type TelegramOrderNotifyRunResult = {
+  claimed: number;
+  sent: number;
+  failed: number;
+  retried: number;
+  stale: number;
+};
+
+/**
+ * Claim pending outbox jobs and deliver Telegram notifications.
+ * Never throws for per-job Telegram failures; never logs PII or bot token.
+ */
+export async function processTelegramOrderNotificationJobs(
+  admin: SupabaseClient,
+  options?: { limit?: number },
+): Promise<TelegramOrderNotifyRunResult> {
+  const limit = clampInt(options?.limit, 1, 200, DEFAULT_LIMIT);
+
+  const { data, error } = await admin.rpc("claim_telegram_order_notification_jobs", {
+    p_limit: limit,
+    p_processing_timeout_seconds: DEFAULT_TIMEOUT_SEC,
+    p_max_attempts: DEFAULT_MAX_ATTEMPTS,
+  });
+
+  if (error) {
+    throw new Error("claim_failed");
+  }
+
+  const jobs = Array.isArray(data) ? data.filter(isClaimedJob) : [];
+  const result: TelegramOrderNotifyRunResult = {
+    claimed: jobs.length,
+    sent: 0,
+    failed: 0,
+    retried: 0,
+    stale: 0,
+  };
+
+  for (const job of jobs) {
+    const outcome = await processOneJob(admin, job);
+    if (outcome === "sent") result.sent += 1;
+    else if (outcome === "failed") result.failed += 1;
+    else if (outcome === "retried") result.retried += 1;
+    else result.stale += 1;
+  }
+
+  return result;
+}
+
+async function processOneJob(
+  admin: SupabaseClient,
+  job: ClaimedJob,
+): Promise<"sent" | "failed" | "retried" | "stale"> {
+  const recipient = await loadRecipient(admin, job.recipient_id, job.business_id);
+  if (!recipient || !recipient.active) {
+    return markFailed(admin, job, "recipient inactive", false);
+  }
+
+  const chatId = recipient.external_chat_id.trim();
+  if (!chatId) {
+    return markFailed(admin, job, "recipient chat missing", false);
+  }
+
+  const order = await loadOrder(admin, job.order_id, job.business_id);
+  if (!order) {
+    return markFailed(admin, job, "order missing", false);
+  }
+
+  const items = await loadOrderItems(admin, job.order_id);
+  const text = formatOrderMessage(order, items, recipient.label);
+
+  // Heartbeat lease right before HTTP send. If stale, do not send.
+  const alive = await touchClaim(admin, job);
+  if (!alive) return "stale";
+
+  const sent = await sendTelegramMessage(chatId, text);
+  if (sent.ok) {
+    const ok = await markSent(admin, job);
+    return ok ? "sent" : "stale";
+  }
+
+  const retryable = sent.retryable === true;
+  const errorCode = typeof sent.code === "number" ? ` code=${sent.code}` : "";
+  const errorLabel = `${sent.status}${errorCode}`;
+  return markFailed(admin, job, errorLabel, retryable);
+}
+
+async function markSent(admin: SupabaseClient, job: ClaimedJob) {
+  const { data, error } = await admin.rpc("mark_telegram_order_notification_sent", {
+    p_job_id: job.job_id,
+    p_claim_token: job.claim_token,
+  });
+  if (error) return false;
+  return data === true;
+}
+
+async function touchClaim(admin: SupabaseClient, job: ClaimedJob) {
+  const { data, error } = await admin.rpc("touch_telegram_order_notification_claim", {
+    p_job_id: job.job_id,
+    p_claim_token: job.claim_token,
+  });
+  if (error) return false;
+  return data === true;
+}
+
+async function markFailed(
+  admin: SupabaseClient,
+  job: ClaimedJob,
+  errorText: string,
+  retryable: boolean,
+): Promise<"failed" | "retried" | "stale"> {
+  const { data, error } = await admin.rpc("mark_telegram_order_notification_failed", {
+    p_job_id: job.job_id,
+    p_claim_token: job.claim_token,
+    p_error: errorText.slice(0, 500),
+    p_retryable: retryable,
+    p_max_attempts: DEFAULT_MAX_ATTEMPTS,
+    p_base_backoff_seconds: 30,
+    p_max_backoff_seconds: 3600,
+  });
+
+  if (error || !data || typeof data !== "object") return "stale";
+  const status = (data as { status?: unknown }).status;
+  if (status === "pending") return "retried";
+  if (status === "failed") return "failed";
+  return "stale";
+}
+
+async function loadRecipient(
+  admin: SupabaseClient,
+  recipientId: string,
+  businessId: string,
+): Promise<RecipientRow | null> {
+  const { data, error } = await admin
+    .from("business_notification_recipients")
+    .select("id, external_chat_id, active, label")
+    .eq("id", recipientId)
+    .eq("business_id", businessId)
+    .eq("channel", "telegram")
+    .maybeSingle();
+
+  if (error || !data || typeof data.id !== "string") return null;
+  return {
+    id: data.id,
+    external_chat_id: typeof data.external_chat_id === "string" ? data.external_chat_id : "",
+    active: data.active === true,
+    label: typeof data.label === "string" ? data.label : "",
+  };
+}
+
+async function loadOrder(
+  admin: SupabaseClient,
+  orderId: string,
+  businessId: string,
+): Promise<OrderRow | null> {
+  const { data, error } = await admin
+    .from("orders")
+    .select(
+      "id, business_id, pickup, pickup_time, customer_name, customer_phone, comment, channel, total",
+    )
+    .eq("id", orderId)
+    .eq("business_id", businessId)
+    .maybeSingle();
+
+  if (error || !data || typeof data.id !== "string") return null;
+  if (typeof data.total !== "number") return null;
+
+  return {
+    id: data.id,
+    business_id: String(data.business_id ?? ""),
+    pickup: String(data.pickup ?? ""),
+    pickup_time: typeof data.pickup_time === "string" ? data.pickup_time : null,
+    customer_name: String(data.customer_name ?? ""),
+    customer_phone: String(data.customer_phone ?? ""),
+    comment: String(data.comment ?? ""),
+    channel: String(data.channel ?? ""),
+    total: data.total,
+  };
+}
+
+async function loadOrderItems(admin: SupabaseClient, orderId: string): Promise<OrderItemRow[]> {
+  const { data, error } = await admin
+    .from("order_items")
+    .select("product_name, unit_price, quantity")
+    .eq("order_id", orderId)
+    .order("product_name", { ascending: true });
+
+  if (error || !Array.isArray(data)) return [];
+  return data.map((row) => ({
+    product_name: String(row.product_name ?? "").trim() || "Позиция",
+    unit_price: Number(row.unit_price) || 0,
+    quantity: Number(row.quantity) || 0,
+  }));
+}
+
+function formatOrderMessage(order: OrderRow, items: OrderItemRow[], recipientLabel: string) {
+  const code = shortOrderCode(order.id);
+  const lines: string[] = [];
+  lines.push(`NFCMENU · новый заказ #${code}`);
+  if (recipientLabel.trim()) lines.push(`Чат: ${clip(recipientLabel.trim(), 80)}`);
+  lines.push(`Самовывоз: ${pickupLabel(order.pickup, order.pickup_time)}`);
+  lines.push(`Гость: ${clip(order.customer_name, 80)}`);
+  lines.push(`Телефон: ${clip(order.customer_phone, 40)}`);
+  lines.push(`Канал гостя: ${order.channel === "max" ? "MAX" : "Telegram"}`);
+  lines.push("");
+  lines.push("Состав:");
+
+  for (const item of items.slice(0, 30)) {
+    lines.push(
+      `• ${clip(item.product_name, 80)} × ${item.quantity} — ${formatRub(item.unit_price * item.quantity)}`,
+    );
+  }
+  if (items.length > 30) lines.push(`… и ещё ${items.length - 30} поз.`);
+
+  lines.push("");
+  lines.push(`Итого: ${formatRub(order.total)}`);
+
+  const comment = order.comment.trim();
+  if (comment) {
+    lines.push("");
+    lines.push(`Комментарий: ${clip(comment, 400)}`);
+  }
+
+  return clip(lines.join("\n"), TELEGRAM_TEXT_MAX);
+}
+
+function pickupLabel(pickup: string, pickupTime: string | null) {
+  if (pickup === "now") return "как можно скорее";
+  if (pickup === "soon") return "через 15–20 минут";
+  if (pickup === "time") return pickupTime?.trim() ? `ко времени ${pickupTime.trim()}` : "ко времени";
+  return pickup || "—";
+}
+
+function shortOrderCode(orderId: string) {
+  return orderId.replace(/-/g, "").slice(0, 8).toUpperCase();
+}
+
+function formatRub(value: number) {
+  return `${Math.max(0, Math.round(value)).toLocaleString("ru-RU")} ₽`;
+}
+
+function clip(value: string, max: number) {
+  if (value.length <= max) return value;
+  return `${value.slice(0, Math.max(0, max - 1))}…`;
+}
+
+function isClaimedJob(row: unknown): row is ClaimedJob {
+  if (!row || typeof row !== "object") return false;
+  const value = row as Record<string, unknown>;
+  return (
+    typeof value.job_id === "string" &&
+    typeof value.claim_token === "string" &&
+    typeof value.business_id === "string" &&
+    typeof value.order_id === "string" &&
+    typeof value.recipient_id === "string" &&
+    typeof value.event_type === "string" &&
+    typeof value.attempt_count === "number"
+  );
+}
+
+function clampInt(value: number | undefined, min: number, max: number, fallback: number) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, Math.trunc(value)));
+}

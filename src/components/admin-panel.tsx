@@ -596,7 +596,7 @@ function MenuEditor({
     };
 
     return (
-      <div className="mx-auto w-full max-w-[1100px] overflow-x-hidden px-4 py-5 sm:px-6 sm:py-8">
+      <div className="mx-auto w-full max-w-[1100px] overflow-x-hidden px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-8">
         {dishMenuId ? (
           <button
             type="button"

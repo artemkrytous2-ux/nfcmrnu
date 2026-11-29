@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import Link from "next/link";
+import { AdminInstallPrompt } from "@/components/admin-install-prompt";
 import { AdminPanel } from "@/components/admin-panel";
 import { authFieldClass, authPrimaryButton, authSecondaryLink } from "@/components/auth-frame";
 import { PasswordField } from "@/components/password-field";
@@ -143,6 +144,7 @@ export function OwnerGate() {
   if (phase === "signedOut") {
     return (
       <div className="min-h-dvh w-full">
+        <AdminInstallPrompt enabled />
         <div className="flex min-h-dvh w-full items-center justify-center px-4 py-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           <section className="w-full max-w-md rounded-3xl border border-line bg-card px-5 py-6 sm:px-8 sm:py-8">
             <Link href="/" className="text-[15px] font-extrabold tracking-[0.04em] text-accent uppercase">
@@ -194,15 +196,16 @@ export function OwnerGate() {
 
   return (
     <div>
+      <AdminInstallPrompt enabled={phase === "ready" || phase === "missing" || phase === "error"} />
       {phase === "ready" && userId && businessId ? (
         <AdminPanel businessId={businessId} accountEmail={accountEmail} onSignOut={() => void signOut()} />
       ) : (
-        <div className="mx-auto flex w-full max-w-xl items-center justify-end px-4 pt-5 sm:px-6">
+        <div className="mx-auto flex w-full max-w-xl items-center justify-end px-4 pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-6">
           <button
             type="button"
             onClick={signOut}
             disabled={pending}
-            className="inline-flex h-9 shrink-0 items-center rounded-full border border-line px-3 text-xs text-muted disabled:opacity-60"
+            className="inline-flex h-11 shrink-0 items-center rounded-full border border-line px-3 text-xs text-muted disabled:opacity-60"
           >
             Выйти
           </button>

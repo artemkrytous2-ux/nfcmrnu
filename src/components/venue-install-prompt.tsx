@@ -1,21 +1,30 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import {
+  clearDeferredInstallPrompt,
+  ensurePwaInstallCapture,
+  getDeferredInstallPrompt,
+  subscribePwaInstallCapture,
+  type BeforeInstallPromptEvent,
+} from "@/lib/pwa-install-capture";
 
 type InstallMode = "hidden" | "safari" | "in-app" | "android";
 
-type BeforeInstallPromptEvent = Event & {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-};
+const ANDROID_SOFT_DELAY_MS = 20_000;
 
 export function VenueInstallPrompt({ slug, enabled }: { slug: string; enabled: boolean }) {
   const [mode, setMode] = useState<InstallMode>("hidden");
+  const [androidReady, setAndroidReady] = useState(false);
+  const [softGateOpen, setSoftGateOpen] = useState(false);
   const promptEvent = useRef<BeforeInstallPromptEvent | null>(null);
 
   useEffect(() => {
+    ensurePwaInstallCapture();
+
     if (!enabled || isStandalone() || isInstalled(slug) || isSessionClosed(slug)) {
       setMode("hidden");
+      setAndroidReady(false);
       return;
     }
 
@@ -29,29 +38,91 @@ export function VenueInstallPrompt({ slug, enabled }: { slug: string; enabled: b
       return;
     }
 
-    // Android / desktop Chromium: wait for a real beforeinstallprompt before showing UI.
-    const onPrompt = (event: Event) => {
-      event.preventDefault();
-      promptEvent.current = event as BeforeInstallPromptEvent;
+    // Android / desktop Chromium: use early-captured BIP (may already be stored).
+    const syncPrompt = () => {
       if (isStandalone() || isInstalled(slug) || isSessionClosed(slug)) {
+        promptEvent.current = null;
+        setAndroidReady(false);
         setMode("hidden");
         return;
       }
-      setMode("android");
-    };
-    const onInstalled = () => {
-      promptEvent.current = null;
-      rememberInstalled(slug);
-      setMode("hidden");
+      const event = getDeferredInstallPrompt();
+      promptEvent.current = event;
+      setAndroidReady(Boolean(event));
     };
 
-    window.addEventListener("beforeinstallprompt", onPrompt);
+    syncPrompt();
+    const unsubscribe = subscribePwaInstallCapture(syncPrompt);
+
+    const onInstalled = () => {
+      promptEvent.current = null;
+      clearDeferredInstallPrompt();
+      rememberInstalled(slug);
+      setAndroidReady(false);
+      setMode("hidden");
+    };
     window.addEventListener("appinstalled", onInstalled);
+
     return () => {
-      window.removeEventListener("beforeinstallprompt", onPrompt);
+      unsubscribe();
       window.removeEventListener("appinstalled", onInstalled);
     };
   }, [enabled, slug]);
+
+  // Soft gate: not on first paint — after delay or first meaningful interaction.
+  useEffect(() => {
+    if (!enabled || mode === "safari" || mode === "in-app") {
+      setSoftGateOpen(true);
+      return;
+    }
+    if (!androidReady) {
+      setSoftGateOpen(false);
+      return;
+    }
+    if (isSessionClosed(slug) || isInstalled(slug) || isStandalone()) {
+      setSoftGateOpen(false);
+      return;
+    }
+
+    let opened = false;
+    const open = () => {
+      if (opened) return;
+      opened = true;
+      setSoftGateOpen(true);
+    };
+
+    const timer = window.setTimeout(open, ANDROID_SOFT_DELAY_MS);
+    const onScroll = () => open();
+    const onPointer = () => open();
+    window.addEventListener("scroll", onScroll, { passive: true, once: true });
+    window.addEventListener("pointerdown", onPointer, { passive: true, once: true });
+
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("pointerdown", onPointer);
+    };
+  }, [enabled, androidReady, mode, slug]);
+
+  useEffect(() => {
+    if (!enabled) {
+      setMode((current) => (current === "safari" || current === "in-app" ? current : "hidden"));
+      return;
+    }
+    setMode((current) => {
+      if (current === "safari" || current === "in-app") return current;
+      if (
+        androidReady &&
+        softGateOpen &&
+        !isSessionClosed(slug) &&
+        !isInstalled(slug) &&
+        !isStandalone()
+      ) {
+        return "android";
+      }
+      return current === "android" ? "hidden" : current;
+    });
+  }, [enabled, androidReady, softGateOpen, slug]);
 
   if (!enabled || mode === "hidden") return null;
 
@@ -61,7 +132,7 @@ export function VenueInstallPrompt({ slug, enabled }: { slug: string; enabled: b
   };
 
   const install = () => {
-    const event = promptEvent.current;
+    const event = promptEvent.current ?? getDeferredInstallPrompt();
     if (!event) {
       setMode("hidden");
       return;
@@ -73,18 +144,23 @@ export function VenueInstallPrompt({ slug, enabled }: { slug: string; enabled: b
     void prompted
       .then(async () => {
         await event.userChoice;
-        promptEvent.current = null;
+        if (promptEvent.current === event) promptEvent.current = null;
+        clearDeferredInstallPrompt();
         // accepted is not proof of install — wait for appinstalled / standalone.
-        // dismissed: no permanent or session dismiss; a later BIP may show the sheet again.
+        // dismissed: no permanent dismiss; BIP may return later.
+        setAndroidReady(false);
         setMode("hidden");
       })
       .catch(() => {
         // prompt() failed. Do not write dismiss / installed flags.
-        if (promptEvent.current === event) {
+        if (getDeferredInstallPrompt() === event || promptEvent.current === event) {
+          promptEvent.current = event;
+          setAndroidReady(true);
           setMode("android");
           return;
         }
         promptEvent.current = null;
+        setAndroidReady(false);
         setMode("hidden");
       });
   };
@@ -101,7 +177,11 @@ export function VenueInstallPrompt({ slug, enabled }: { slug: string; enabled: b
           </p>
         ) : null}
         {mode === "in-app" ? (
-          <p className="text-sm leading-6 text-foreground">Откройте эту страницу в Safari, чтобы установить приложение.</p>
+          <p className="text-sm leading-6 text-foreground">
+            {isIos(navigator.userAgent)
+              ? "Откройте эту страницу в Safari, чтобы установить приложение."
+              : "Откройте эту страницу в Chrome, чтобы установить приложение."}
+          </p>
         ) : null}
         <div className="mt-3 flex flex-wrap gap-2">
           {mode === "android" ? (
@@ -114,7 +194,7 @@ export function VenueInstallPrompt({ slug, enabled }: { slug: string; enabled: b
             </button>
           ) : null}
           <button type="button" onClick={close} className="h-11 rounded-full border border-line px-4 text-sm">
-            Закрыть
+            {mode === "android" ? "Не сейчас" : "Закрыть"}
           </button>
         </div>
       </section>

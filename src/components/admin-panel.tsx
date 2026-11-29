@@ -578,7 +578,7 @@ function MenuEditor({
         return;
       }
       setSiteNote("");
-      window.open(`${window.location.origin}/m/${site.slug}`, "_blank", "noopener,noreferrer");
+      window.open(`${window.location.origin}/m/${site.slug}/`, "_blank", "noopener,noreferrer");
     };
 
     const copySiteLink = async () => {
@@ -586,7 +586,7 @@ function MenuEditor({
         setSiteNote(siteMessage(site));
         return;
       }
-      const url = `${window.location.origin}/m/${site.slug}`;
+      const url = `${window.location.origin}/m/${site.slug}/`;
       try {
         await navigator.clipboard.writeText(url);
         setSiteNote("Ссылка скопирована");
@@ -1582,7 +1582,7 @@ function OwnerThemeSection({
       setNotice({ tone: "error", text: siteMessage(site) });
       return;
     }
-    const url = new URL(`/m/${site.slug}`, window.location.origin);
+    const url = new URL(`/m/${site.slug}/`, window.location.origin);
     url.searchParams.set("theme", selected);
     window.open(url.toString(), "_blank", "noopener,noreferrer");
   };

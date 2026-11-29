@@ -1003,7 +1003,7 @@ function isPublic(business: Business) {
 }
 
 function publicUrl(slug: string) {
-  return `${window.location.origin}/m/${slug}`;
+  return `${window.location.origin}/m/${slug}/`;
 }
 
 function OwnerAssignForm({

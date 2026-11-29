@@ -38,7 +38,7 @@ export function SiteShell({
               return (
                 <Link
                   key={section.href}
-                  href={section.label === "Демо" && current === "/admin" ? "/m/nfcmenu-demo" : section.href}
+                  href={section.label === "Демо" && current === "/admin" ? "/m/nfcmenu-demo/" : section.href}
                   className={`rounded-full px-3 py-1.5 transition-colors ${
                     active
                       ? "bg-foreground text-background"

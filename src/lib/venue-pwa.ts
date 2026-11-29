@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { isMissingPwaColumn, pwaNameFromValue } from "@/lib/pwa-settings";
 import { venuePwaCacheTag } from "@/lib/public-menu-cache";
 import { getSupabaseServerUrl } from "@/lib/supabase-url";
+import { venuePwaIconPath } from "@/lib/venue-pwa-icon";
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const filePattern = /^[A-Za-z0-9._-]{1,180}$/;
@@ -87,13 +88,13 @@ export function venueManifest(venue: VenuePwa) {
   return {
     id: home,
     name: venue.title,
-    short_name: venue.title,
+    short_name: shortPwaName(venue.title),
     start_url: home,
     scope: home,
     display: "standalone",
     background_color: "#070807",
     theme_color: "#070807",
-    icons: venue.iconPath ? customIcons(venue.slug) : defaultIcons(),
+    icons: venueIcons(venue.slug),
   };
 }
 
@@ -102,19 +103,37 @@ export function venueIconUrl(path: string, supabaseUrl: string) {
   return `${supabaseUrl.replace(/\/$/, "")}/storage/v1/object/public/menu-photos/${encoded}`;
 }
 
-function customIcons(slug: string) {
-  const src = `/m/${slug}/icon`;
-  return [
-    { src, sizes: "512x512", type: "image/jpeg", purpose: "any" },
-    { src, sizes: "192x192", type: "image/jpeg", purpose: "any" },
-  ];
+/** Home-screen label: keep readable, prefer ≤12 chars for Android launchers. */
+export function shortPwaName(full: string) {
+  const title = full.trim().replace(/\s+/g, " ");
+  if (title.length <= 12) return title;
+  const slice = title.slice(0, 12);
+  const breakAt = Math.max(slice.lastIndexOf(" "), slice.lastIndexOf("-"), slice.lastIndexOf("–"));
+  const raw = breakAt >= 6 ? slice.slice(0, breakAt) : slice;
+  const cleaned = raw.trim().replace(/[-–\s]+$/u, "").trim();
+  return cleaned || title.slice(0, 12).trim();
 }
 
-function defaultIcons() {
+function venueIcons(slug: string) {
   return [
-    { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-    { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-    { src: "/icons/icon-180.png", sizes: "180x180", type: "image/png", purpose: "any" },
+    {
+      src: venuePwaIconPath(slug, 192, "any"),
+      sizes: "192x192",
+      type: "image/png",
+      purpose: "any",
+    },
+    {
+      src: venuePwaIconPath(slug, 512, "any"),
+      sizes: "512x512",
+      type: "image/png",
+      purpose: "any",
+    },
+    {
+      src: venuePwaIconPath(slug, 512, "maskable"),
+      sizes: "512x512",
+      type: "image/png",
+      purpose: "maskable",
+    },
   ];
 }
 

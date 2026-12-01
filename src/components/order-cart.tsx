@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Minus, Plus } from "lucide-react";
+import { Check, Minus, Plus } from "lucide-react";
 import { formatPrice, type Dish, type Venue } from "@/lib/menu";
 import { TurnstileWidget, resetTurnstile } from "@/components/turnstile-widget";
 import {
@@ -26,8 +26,17 @@ import {
   type GuestPaymentMethod,
   type GuestPaymentOptions,
 } from "@/lib/guest-payment-options";
+import {
+  clearGuestOrderSession,
+  guestOrderStatusLabel,
+  loadLatestGuestOrderSession,
+  normalizeGuestOrderStatus,
+  saveGuestOrderSession,
+  type GuestOrderStatus,
+} from "@/lib/guest-order-session";
 
 const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() || "";
+const STATUS_POLL_MS = 4000;
 
 const pickupOptions: { id: Pickup; label: string }[] = [
   { id: "now", label: "Сейчас" },
@@ -36,10 +45,13 @@ const pickupOptions: { id: Pickup; label: string }[] = [
 ];
 
 type PlacedOrderInfo = {
+  orderId: string;
+  idempotencyKey: string;
   orderCode: string;
   message: string;
   channel: OrderChannel;
   orderPhone: string;
+  status: GuestOrderStatus;
 };
 
 export function OrderCart({
@@ -72,10 +84,12 @@ export function OrderCart({
   }));
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  const [placed, setPlaced] = useState<PlacedOrderInfo | null>(null);
+  const [placed, setPlaced] = useState<PlacedOrderInfo | null>(() => placedFromSession(slug));
   const [barHidden, setBarHidden] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
   const idempotencyKeyRef = useRef<string | null>(null);
+  const statusInFlightRef = useRef(false);
+  const placedRef = useRef<PlacedOrderInfo | null>(null);
 
   const channels = availableChannels(venue.channels, venue.orderEnabled !== false);
   const paymentMethods = useMemo(
@@ -96,6 +110,66 @@ export function OrderCart({
   useEffect(() => {
     if (channel && !channels.includes(channel)) setChannel("");
   }, [channel, channels]);
+
+  useEffect(() => {
+    placedRef.current = placed;
+  }, [placed]);
+
+  const statusTerminal = placed?.status === "done" || placed?.status === "cancelled";
+
+  useEffect(() => {
+    if (!placed || statusTerminal) return;
+
+    let cancelled = false;
+    let timerId: number | null = null;
+
+    const poll = async () => {
+      const current = placedRef.current;
+      if (!current || cancelled) return;
+      if (current.status === "done" || current.status === "cancelled") return;
+      if (statusInFlightRef.current) return;
+
+      statusInFlightRef.current = true;
+      try {
+        const response = await fetch(
+          `/api/m/${encodeURIComponent(slug)}/orders/${encodeURIComponent(current.orderId)}/status`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ idempotencyKey: current.idempotencyKey }),
+            cache: "no-store",
+          },
+        );
+        const payload = (await response.json().catch(() => null)) as
+          | { ok?: boolean; status?: string }
+          | null;
+        if (cancelled) return;
+        if (!response.ok || !payload || payload.ok !== true || typeof payload.status !== "string") {
+          return;
+        }
+        const next = normalizeGuestOrderStatus(payload.status);
+        if (!next) return;
+        setPlaced((prev) => (prev ? { ...prev, status: next } : prev));
+      } catch {
+        // Keep last known status; next tick retries.
+      } finally {
+        statusInFlightRef.current = false;
+      }
+    };
+
+    void poll();
+    timerId = window.setInterval(() => {
+      void poll();
+    }, STATUS_POLL_MS);
+
+    return () => {
+      cancelled = true;
+      statusInFlightRef.current = false;
+      if (timerId != null) window.clearInterval(timerId);
+    };
+    // placed status is read via placedRef; restart only on order identity / terminal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- placed object changes every status tick
+  }, [slug, placed?.orderId, placed?.idempotencyKey, statusTerminal]);
 
   useEffect(() => {
     setPaymentOptions({
@@ -255,6 +329,7 @@ export function OrderCart({
         | {
             ok?: boolean;
             message?: string;
+            orderId?: string;
             orderCode?: string;
             total?: number;
             venueName?: string;
@@ -286,7 +361,16 @@ export function OrderCart({
         return;
       }
 
-      if (!response.ok || !payload?.ok || !payload.orderCode || typeof payload.total !== "number") {
+      const usedIdempotencyKey = idempotencyKeyRef.current?.trim().toLowerCase() ?? "";
+      if (
+        !response.ok ||
+        !payload?.ok ||
+        !payload.orderCode ||
+        typeof payload.orderId !== "string" ||
+        !payload.orderId.trim() ||
+        !usedIdempotencyKey ||
+        typeof payload.total !== "number"
+      ) {
         // Сетевой повтор с тем же ключом безопасен; CAPTCHA на replay не нужна.
         setTurnstileToken("");
         resetTurnstile();
@@ -322,13 +406,24 @@ export function OrderCart({
             : undefined,
       });
 
+      const orderId = payload.orderId.trim().toLowerCase();
+      saveGuestOrderSession({
+        slug,
+        orderId,
+        idempotencyKey: usedIdempotencyKey,
+        orderCode: payload.orderCode,
+      });
+
       // Мессенджер не открываем автоматически — клиент остаётся на странице меню.
       // Открыть Telegram/MAX можно вручную кнопкой ниже.
       setPlaced({
+        orderId,
+        idempotencyKey: usedIdempotencyKey,
         orderCode: payload.orderCode,
         message: text,
         channel: serverChannel,
         orderPhone: payload.orderPhone?.trim() || venue.orderPhone,
+        status: "new",
       });
       setTurnstileToken("");
       onClear();
@@ -494,36 +589,45 @@ export function OrderCart({
 
         {placed ? (
           <div className="mt-5 rounded-2xl border border-line bg-background p-4">
-            <p className="text-sm text-accent">Заказ № {placed.orderCode} сохранён</p>
-            <p className="mt-2 text-sm leading-6 text-muted">
-              Заказ уже в системе заведения. При желании откройте {channelLabel[placed.channel]}{" "}
-              вручную или скопируйте текст ниже.
+            <p className="text-sm text-accent">Заказ № {placed.orderCode}</p>
+            <GuestOrderStatusVisual status={placed.status} />
+            <p className="mt-4 text-sm leading-6 text-muted">
+              {placed.message
+                ? `Заказ уже в системе заведения. При желании откройте ${channelLabel[placed.channel]} вручную или скопируйте текст ниже.`
+                : "Заказ уже в системе заведения."}
             </p>
-            <pre className="mt-4 whitespace-pre-wrap font-sans text-sm leading-6">{placed.message}</pre>
+            {placed.message ? (
+              <pre className="mt-4 whitespace-pre-wrap font-sans text-sm leading-6">{placed.message}</pre>
+            ) : null}
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-              <button
-                type="button"
-                onClick={() => void navigator.clipboard.writeText(placed.message)}
-                className="h-11 rounded-full border border-line px-4 text-sm"
-              >
-                Скопировать
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  openMessenger({
-                    channel: placed.channel,
-                    orderPhone: placed.orderPhone || venue.orderPhone,
-                    message: placed.message,
-                  })
-                }
-                className="h-11 rounded-full border border-line px-4 text-sm"
-              >
-                Открыть {channelLabel[placed.channel]}
-              </button>
+              {placed.message ? (
+                <button
+                  type="button"
+                  onClick={() => void navigator.clipboard.writeText(placed.message)}
+                  className="h-11 rounded-full border border-line px-4 text-sm"
+                >
+                  Скопировать
+                </button>
+              ) : null}
+              {placed.message ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openMessenger({
+                      channel: placed.channel,
+                      orderPhone: placed.orderPhone || venue.orderPhone,
+                      message: placed.message,
+                    })
+                  }
+                  className="h-11 rounded-full border border-line px-4 text-sm"
+                >
+                  Открыть {channelLabel[placed.channel]}
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => {
+                  clearGuestOrderSession(slug, placed.orderId);
                   idempotencyKeyRef.current = null;
                   setPlaced(null);
                   setComment("");
@@ -589,6 +693,130 @@ export function AddDishButton({
   }
 
   return <Quantity value={quantity} onChange={onChange} />;
+}
+
+function placedFromSession(slug: string): PlacedOrderInfo | null {
+  const stored = loadLatestGuestOrderSession(slug);
+  if (!stored) return null;
+  return {
+    orderId: stored.orderId,
+    idempotencyKey: stored.idempotencyKey,
+    orderCode: stored.orderCode,
+    message: "",
+    channel: "telegram",
+    orderPhone: "",
+    status: "new",
+  };
+}
+
+const STATUS_STEPS = [
+  { id: "new" as const, label: "Заказ отправлен" },
+  { id: "accepted" as const, label: "Готовится" },
+  { id: "done" as const, label: "Готов" },
+];
+
+function guestOrderStatusStepIndex(status: GuestOrderStatus) {
+  if (status === "accepted") return 1;
+  if (status === "done") return 2;
+  if (status === "new") return 0;
+  return -1;
+}
+
+function guestOrderStatusBadgeClass(status: GuestOrderStatus) {
+  if (status === "accepted") {
+    return "border-[#f0a35e]/45 bg-[#f0a35e]/15 text-[#ffc48a]";
+  }
+  if (status === "done") {
+    return "border-[#16a34a] bg-[#16a34a] text-white";
+  }
+  if (status === "cancelled") {
+    return "border-[#e2b2a2]/45 bg-[#e2b2a2]/12 text-[#f0c4b6]";
+  }
+  return "border-[#7eb6ff]/40 bg-[#7eb6ff]/12 text-[#b7d6ff]";
+}
+
+function guestOrderStatusStepCircleClass(status: GuestOrderStatus, state: "done" | "active" | "todo") {
+  if (state === "done") {
+    return "border-[#22c55e] bg-[#22c55e] text-white";
+  }
+  if (state === "todo") {
+    return "border-line bg-background text-muted";
+  }
+  if (status === "accepted") {
+    return "border-[#f0a35e]/55 bg-[#f0a35e]/20 text-[#ffc48a]";
+  }
+  if (status === "done") {
+    return "border-[#16a34a] bg-[#16a34a] text-white shadow-[0_0_0_3px_rgba(34,197,94,0.35)]";
+  }
+  return "border-[#7eb6ff]/50 bg-[#7eb6ff]/18 text-[#b7d6ff]";
+}
+
+function GuestOrderStatusVisual({ status }: { status: GuestOrderStatus }) {
+  const activeIndex = guestOrderStatusStepIndex(status);
+  const label = guestOrderStatusLabel(status);
+  const allComplete = status === "done";
+
+  return (
+    <div className="mt-3 min-w-0 overflow-hidden rounded-2xl border border-line bg-card/70 p-3 sm:p-4">
+      <span
+        className={`inline-flex max-w-full rounded-full border px-3.5 py-2 text-[15px] leading-none font-semibold tracking-[-0.01em] sm:text-base ${guestOrderStatusBadgeClass(status)}`}
+        role="status"
+      >
+        <span className="truncate">{label}</span>
+      </span>
+
+      {status === "cancelled" ? (
+        <div
+          className="mt-3 rounded-2xl border border-[#e2b2a2]/35 bg-[#e2b2a2]/10 px-3 py-3 text-sm leading-6 text-[#f0c4b6]"
+          role="status"
+        >
+          Заказ отменён заведением. Если это ошибка — свяжитесь с заведением по телефону из меню.
+        </div>
+      ) : (
+        <ol className="mt-4 grid min-w-0 grid-cols-3 gap-1.5 sm:gap-3" aria-label="Этапы заказа">
+          {STATUS_STEPS.map((step, index) => {
+            const completed = allComplete || activeIndex > index;
+            const active = !allComplete && activeIndex === index;
+            const state = allComplete
+              ? index === STATUS_STEPS.length - 1
+                ? "active"
+                : "done"
+              : completed
+                ? "done"
+                : active
+                  ? "active"
+                  : "todo";
+            const labelClass = completed || active || allComplete ? "text-foreground" : "text-muted";
+            const connectorClass = allComplete || index < activeIndex ? "bg-[#22c55e]" : "bg-line";
+
+            return (
+              <li key={step.id} className="relative min-w-0 text-center">
+                {index < STATUS_STEPS.length - 1 ? (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute top-[15px] left-[calc(50%+14px)] h-0.5 w-[calc(100%-10px)] max-w-none sm:left-[calc(50%+16px)] sm:w-[calc(100%-6px)] ${connectorClass}`}
+                  />
+                ) : null}
+                <span
+                  className={`relative z-[1] mx-auto flex size-8 items-center justify-center rounded-full border text-xs font-semibold sm:size-9 ${guestOrderStatusStepCircleClass(status, state)}`}
+                  aria-current={active || (allComplete && index === STATUS_STEPS.length - 1) ? "step" : undefined}
+                >
+                  {completed ? <Check className="size-3.5 text-white" strokeWidth={2.75} aria-hidden="true" /> : index + 1}
+                </span>
+                <span
+                  className={`mt-2 block break-words text-[11px] leading-4 font-medium hyphens-auto sm:text-xs sm:leading-5 ${labelClass}`}
+                >
+                  {step.label}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      <p className="mt-3 text-xs leading-5 text-muted">Статус обновляется автоматически</p>
+    </div>
+  );
 }
 
 function Quantity({ value, onChange }: { value: number; onChange: (quantity: number) => void }) {

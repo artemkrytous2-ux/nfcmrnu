@@ -3,6 +3,12 @@ import {
   guestOrderRequestHash,
   guestOrderVenueRateBucketKey,
 } from "@/lib/guest-order-request-hash";
+import {
+  enabledGuestPaymentMethods,
+  loadGuestPaymentOptionsForBusiness,
+  normalizeGuestPaymentMethod,
+  type GuestPaymentMethod,
+} from "@/lib/guest-payment-options";
 import { createServiceRoleClient } from "@/lib/supabase-service-role";
 import { PUBLIC_MENU_SLUG_PATTERN } from "@/lib/public-menu";
 import { turnstileConfigured, verifyTurnstileToken } from "@/lib/turnstile";
@@ -23,6 +29,8 @@ export type PlaceGuestOrderInput = {
   customerPhone: string;
   comment: string;
   channel: string;
+  /** on_pickup | manual_transfer | пусто, если оба способа выключены. */
+  paymentMethod?: string | null;
   items: { productId: string; quantity: number }[];
   turnstileToken?: string;
 };
@@ -112,7 +120,26 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
     return { ok: false, status: 400, message: "MAX для этого заведения выключен" };
   }
 
-  const requestHash = guestOrderRequestHash(parsed.value);
+  const methodNorm = normalizeGuestPaymentMethod(input.paymentMethod);
+  if (methodNorm === "invalid") {
+    return { ok: false, status: 400, message: "Некорректный способ оплаты" };
+  }
+
+  const paymentOptions = await loadGuestPaymentOptionsForBusiness(admin, venue.id);
+  const enabledMethods = enabledGuestPaymentMethods(paymentOptions);
+  if (methodNorm === null) {
+    if (enabledMethods.length > 0) {
+      return { ok: false, status: 400, message: "Выберите способ оплаты" };
+    }
+  } else if (!enabledMethods.includes(methodNorm)) {
+    return { ok: false, status: 400, message: "Способ оплаты недоступен" };
+  }
+
+  const hashInput = {
+    ...parsed.value,
+    paymentMethod: methodNorm ?? "",
+  };
+  const requestHash = guestOrderRequestHash(hashInput);
 
   // Replay без CAPTCHA: ключ уже есть и хэш совпадает.
   const existing = await lookupIdempotentOrder(admin, venue.id, idempotencyKey);
@@ -142,6 +169,8 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
     }
   }
 
+  const rpcPaymentMethod: GuestPaymentMethod | null = methodNorm;
+
   const { data: placedRaw, error: placeError } = await admin.rpc("place_guest_order_idempotent", {
     p_business_id: venue.id,
     p_pickup: parsed.value.pickup,
@@ -162,6 +191,7 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
     p_venue_rate_bucket_key: guestOrderVenueRateBucketKey(venue.id),
     p_venue_rate_max_requests: VENUE_RATE_MAX,
     p_venue_rate_window_seconds: RATE_WINDOW_SEC,
+    p_payment_method: rpcPaymentMethod,
   });
 
   if (placeError) {
@@ -377,6 +407,10 @@ function mapPlaceOrderError(message: string) {
   if (/\bmax\b/i.test(text)) return "MAX для этого заведения выключен";
   if (/товар недоступен/i.test(text)) return "Товар недоступен";
   if (/неверное количество/i.test(text)) return "Неверное количество";
+  if (/некорректный способ оплаты/i.test(text)) return "Некорректный способ оплаты";
+  if (/оплата при получении недоступна/i.test(text)) return "Оплата при получении недоступна";
+  if (/оплата переводом недоступна/i.test(text)) return "Оплата переводом недоступна";
+  if (/онлайн-оплата/i.test(text)) return "Онлайн-оплата через этот путь недоступна";
   if (/укажите/i.test(text) || /неверное время/i.test(text) || /слишком/i.test(text)) return text;
   if (/в заказе должно быть/i.test(text)) return text;
   return "Не удалось создать заказ";

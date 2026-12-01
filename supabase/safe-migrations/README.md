@@ -40,6 +40,15 @@
                                          (только bucket activation-media)
 53 / 54                                  ← messages / subscription events (если нужны)
 55-guest-order-idempotency.sql           ← place_order + orders (идемпотентность гостевых заказов)
+56-service-role-guest-order-select.sql   ← GRANT SELECT service_role (guest orders API)
+
+60-business-payment-settings.sql         ← business_payment_settings (pickup / transfer / online flags)
+61-order-payments.sql                    ← order_payments + confirm_order_payment (owner JWT)
+62-business-payment-providers.sql        ← business_payment_providers (+ owner view)
+63-robokassa-invoice-id.sql              ← allocate_robokassa_invoice_id (InvId)
+64-guest-order-payment-cashier-actions.sql
+                                         ← place_guest + p_payment_method; cashier_* RPC
+                                           (telegram|max); assert_active_cashier_recipient
 ```
 
 ## Порядок запуска
@@ -53,7 +62,9 @@
 | 5 | `40-storage-menu-photos-widen.sql` | Если preflight: нет папки в политиках / WARN по путям. |
 | 6 | `50` → `51` → `52` | Если нет заявок / подписок / bucket activation-media. |
 | 7 | `55-guest-order-idempotency.sql` | Перед публикацией серверных гостевых заказов (идемпотентность + rate limit; revoke anon на `place_order`). |
-| 8 | Повтор `00-preflight.sql` | Контроль: критичных MISSING не должно остаться. |
+| 8 | `56-service-role-guest-order-select.sql` | Если API заказов даёт 503 / 42501 permission denied на `businesses` для service_role. |
+| 9 | `60` → `61` → `62` → `63` → `64` | Платежи: settings → order_payments → providers → Robokassa InvId → guest payment_method + cashier RPC. Только по порядку; не включать `online_enabled` этим SQL. |
+| 10 | Повтор `00-preflight.sql` | Контроль: критичных MISSING не должно остаться. |
 
 ## Что сознательно НЕ входит в этот контур
 

@@ -33,6 +33,9 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 
+# local Timeweb env scratch (never commit)
+tmp-timeweb-stage2-env.txt
+
 # vercel
 .vercel
 

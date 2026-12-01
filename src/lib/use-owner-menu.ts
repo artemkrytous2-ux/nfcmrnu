@@ -26,6 +26,22 @@ export type OwnerSettings = {
   callButtonEnabled: boolean;
 };
 
+export const MANUAL_TRANSFER_INSTRUCTIONS_MAX = 2000;
+
+export type OwnerPaymentSettings = {
+  onPickupEnabled: boolean;
+  manualTransferEnabled: boolean;
+  manualTransferInstructions: string;
+};
+
+export function defaultOwnerPaymentSettings(): OwnerPaymentSettings {
+  return {
+    onPickupEnabled: true,
+    manualTransferEnabled: false,
+    manualTransferInstructions: "",
+  };
+}
+
 type BusinessRow = {
   id: string;
   name: string;
@@ -90,6 +106,9 @@ export function useOwnerMenu(businessId: string) {
   const [pwaName, setPwaName] = useState("");
   const [pwaIcon, setStoredPwaIcon] = useState("");
   const [pwaStorage, setPwaStorage] = useState<"ready" | "missing">("ready");
+  const [paymentSettings, setPaymentSettings] = useState<OwnerPaymentSettings>(defaultOwnerPaymentSettings);
+  const [paymentSettingsStorage, setPaymentSettingsStorage] = useState<"ready" | "missing">("ready");
+  const [paymentSettingsError, setPaymentSettingsError] = useState("");
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
   const menuStamp = useRef(0);
@@ -107,6 +126,9 @@ export function useOwnerMenu(businessId: string) {
       setPwaName("");
       setStoredPwaIcon("");
       setPwaStorage("ready");
+      setPaymentSettings(defaultOwnerPaymentSettings());
+      setPaymentSettingsStorage("ready");
+      setPaymentSettingsError("");
 
       const supabase = getSupabase();
       const { data: userData, error: userError } = await supabase.auth.getUser();
@@ -129,7 +151,7 @@ export function useOwnerMenu(businessId: string) {
         return;
       }
 
-      const [categoriesResult, productsResult] = await Promise.all([
+      const [categoriesResult, productsResult, paymentLoaded] = await Promise.all([
         supabase
           .from("categories")
           .select("id, name, sort_order")
@@ -140,6 +162,7 @@ export function useOwnerMenu(businessId: string) {
           .select("id, category_id, name, description, price, image_path, is_visible, sort_order")
           .eq("business_id", venue.id)
           .order("sort_order", { ascending: true }),
+        loadPaymentSettingsRow(supabase, venue.id),
       ]);
 
       if (!active || stamp !== menuStamp.current) return;
@@ -182,6 +205,9 @@ export function useOwnerMenu(businessId: string) {
       setPwaName(loaded.pwaName);
       setStoredPwaIcon(loaded.pwaIcon);
       setPwaStorage(loaded.pwaStorage);
+      setPaymentSettings(paymentLoaded.settings);
+      setPaymentSettingsStorage(paymentLoaded.storage);
+      setPaymentSettingsError(paymentLoaded.error);
       setMenu({
         venue: venueFromRow(venue, venue.banner_path ?? ""),
         categories,
@@ -253,6 +279,88 @@ export function useOwnerMenu(businessId: string) {
         : current,
     );
 
+    return ownerWriteOk();
+  };
+
+  const savePaymentSettings = async (settings: OwnerPaymentSettings) => {
+    const owned = await ownedBusiness(businessId);
+    if (!owned.ok) return owned;
+
+    const rawInstructions = settings.manualTransferInstructions;
+    if (rawInstructions.length > MANUAL_TRANSFER_INSTRUCTIONS_MAX) {
+      return {
+        ok: false as const,
+        message: `Инструкция для перевода не длиннее ${MANUAL_TRANSFER_INSTRUCTIONS_MAX} символов.`,
+      };
+    }
+    const instructions = rawInstructions.slice(0, MANUAL_TRANSFER_INSTRUCTIONS_MAX);
+
+    const payload = {
+      business_id: owned.businessId,
+      on_pickup_enabled: settings.onPickupEnabled === true,
+      manual_transfer_enabled: settings.manualTransferEnabled === true,
+      manual_transfer_instructions: instructions,
+      online_enabled: false,
+      preferred_online_provider: null as string | null,
+    };
+
+    const { data: existing, error: readError } = await owned.supabase
+      .from("business_payment_settings")
+      .select("id, business_id")
+      .eq("business_id", owned.businessId)
+      .maybeSingle();
+
+    if (readError) {
+      if (isMissingPaymentSettingsRelation(readError)) {
+        setPaymentSettingsStorage("missing");
+        return {
+          ok: false as const,
+          message: "Сохранение способов оплаты пока недоступно. Обновление базы ещё не применено.",
+        };
+      }
+      return {
+        ok: false as const,
+        message: readError.message?.trim() || "Не удалось загрузить способы оплаты перед сохранением.",
+      };
+    }
+
+    const writer = existing?.id
+      ? owned.supabase
+          .from("business_payment_settings")
+          .update(payload)
+          .eq("id", existing.id)
+          .eq("business_id", owned.businessId)
+      : owned.supabase.from("business_payment_settings").insert(payload);
+
+    const { data, error: saveError } = await writer
+      .select(
+        "business_id, on_pickup_enabled, manual_transfer_enabled, manual_transfer_instructions, online_enabled, preferred_online_provider",
+      )
+      .maybeSingle();
+
+    if (saveError) {
+      if (isMissingPaymentSettingsRelation(saveError)) {
+        setPaymentSettingsStorage("missing");
+        return {
+          ok: false as const,
+          message: "Сохранение способов оплаты пока недоступно. Обновление базы ещё не применено.",
+        };
+      }
+      return {
+        ok: false as const,
+        message: saveError.message?.trim() || "Не удалось сохранить способы оплаты.",
+      };
+    }
+
+    const savedRow = data as PaymentSettingsRow | null;
+    if (!savedRow || savedRow.business_id !== owned.businessId) {
+      return { ok: false as const, message: "Не удалось сохранить способы оплаты." };
+    }
+
+    const next = paymentSettingsFromRow(savedRow);
+    setPaymentSettings(next);
+    setPaymentSettingsStorage("ready");
+    setPaymentSettingsError("");
     return ownerWriteOk();
   };
 
@@ -926,7 +1034,99 @@ export function useOwnerMenu(businessId: string) {
     savePwaName,
     setPwaIcon,
     deletePwaIcon,
+    paymentSettings,
+    paymentSettingsStorage,
+    paymentSettingsError,
+    savePaymentSettings,
   };
+}
+
+type PaymentSettingsRow = {
+  business_id: string;
+  on_pickup_enabled?: boolean | null;
+  manual_transfer_enabled?: boolean | null;
+  manual_transfer_instructions?: string | null;
+  online_enabled?: boolean | null;
+  preferred_online_provider?: string | null;
+};
+
+async function loadPaymentSettingsRow(supabase: SupabaseClient, businessId: string) {
+  const { data, error } = await supabase
+    .from("business_payment_settings")
+    .select(
+      "business_id, on_pickup_enabled, manual_transfer_enabled, manual_transfer_instructions, online_enabled, preferred_online_provider",
+    )
+    .eq("business_id", businessId)
+    .maybeSingle();
+
+  if (error) {
+    if (isMissingPaymentSettingsRelation(error)) {
+      return {
+        settings: defaultOwnerPaymentSettings(),
+        storage: "missing" as const,
+        error: "Способы оплаты пока недоступны. Обновление базы ещё не применено.",
+      };
+    }
+    return {
+      settings: defaultOwnerPaymentSettings(),
+      storage: "ready" as const,
+      error: error.message?.trim() || "Не удалось загрузить способы оплаты.",
+    };
+  }
+
+  if (!data) {
+    return {
+      settings: defaultOwnerPaymentSettings(),
+      storage: "ready" as const,
+      error: "",
+    };
+  }
+
+  return {
+    settings: paymentSettingsFromRow(data as PaymentSettingsRow),
+    storage: "ready" as const,
+    error: "",
+  };
+}
+
+function paymentSettingsFromRow(row: PaymentSettingsRow): OwnerPaymentSettings {
+  const instructions =
+    typeof row.manual_transfer_instructions === "string"
+      ? row.manual_transfer_instructions.slice(0, MANUAL_TRANSFER_INSTRUCTIONS_MAX)
+      : "";
+  return {
+    onPickupEnabled: row.on_pickup_enabled !== false,
+    manualTransferEnabled: row.manual_transfer_enabled === true,
+    manualTransferInstructions: instructions,
+  };
+}
+
+function isMissingPaymentSettingsRelation(error: { code?: string; message?: string } | null | undefined) {
+  if (!error) return false;
+  const message = error.message?.toLowerCase() ?? "";
+  if (!message.includes("business_payment_settings")) {
+    // PostgREST sometimes omits the table name; still treat classic missing-relation codes.
+    if (
+      !(
+        error.code === "42P01" ||
+        error.code === "PGRST205" ||
+        message.includes("could not find the table") ||
+        message.includes("does not exist") ||
+        message.includes("schema cache")
+      )
+    ) {
+      return false;
+    }
+  }
+  return (
+    error.code === "42P01" ||
+    error.code === "PGRST205" ||
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    message.includes("could not find the table") ||
+    message.includes("does not exist") ||
+    message.includes("schema cache")
+  );
 }
 
 const ownerBusinessColumnsBase =

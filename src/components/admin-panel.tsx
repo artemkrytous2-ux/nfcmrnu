@@ -12,7 +12,15 @@ import { useSuperadminMenu } from "@/lib/use-superadmin-menu";
 import { type BusinessKind } from "@/lib/business-kind";
 import { cabinetCopy, fillCopy } from "@/lib/cabinet-copy";
 import { menuThemeChoices, menuThemeClass, type MenuTheme } from "@/lib/menu-theme";
-import { cashierPhoneError, useOwnerMenu, type OwnerSettings, type OwnerSite } from "@/lib/use-owner-menu";
+import {
+  cashierPhoneError,
+  defaultOwnerPaymentSettings,
+  MANUAL_TRANSFER_INSTRUCTIONS_MAX,
+  useOwnerMenu,
+  type OwnerPaymentSettings,
+  type OwnerSettings,
+  type OwnerSite,
+} from "@/lib/use-owner-menu";
 
 type Draft = {
   id: string | null;
@@ -124,6 +132,10 @@ function MenuEditor({
   savePwaName,
   setPwaIcon,
   deletePwaIcon,
+  paymentSettings: paymentSettingsSaved = null,
+  paymentSettingsStorage = "ready",
+  paymentSettingsError = "",
+  savePaymentSettings,
   site = null,
   theme = "default",
   themeStorage = "ready",
@@ -132,12 +144,29 @@ function MenuEditor({
   presentation = "editor",
   accountEmail,
   onSignOut,
-}: Omit<ReturnType<typeof useOwnerMenu>, "site" | "theme" | "themeStorage" | "kind" | "saveTheme"> & {
+}: Omit<
+  ReturnType<typeof useOwnerMenu>,
+  | "site"
+  | "theme"
+  | "themeStorage"
+  | "kind"
+  | "saveTheme"
+  | "paymentSettings"
+  | "paymentSettingsStorage"
+  | "paymentSettingsError"
+  | "savePaymentSettings"
+> & {
   site?: OwnerSite | null;
   theme?: MenuTheme;
   themeStorage?: "ready" | "missing";
   kind?: BusinessKind;
   saveTheme?: (theme: MenuTheme) => Promise<{ ok: true } | { ok: false; message: string }>;
+  paymentSettings?: OwnerPaymentSettings | null;
+  paymentSettingsStorage?: "ready" | "missing";
+  paymentSettingsError?: string;
+  savePaymentSettings?: (
+    settings: OwnerPaymentSettings,
+  ) => Promise<{ ok: true } | { ok: false; message: string }>;
   presentation?: "owner" | "editor";
   accountEmail?: string;
   onSignOut?: () => void;
@@ -1133,6 +1162,15 @@ function MenuEditor({
           onSaveIcon={setPwaIcon}
           onDeleteIcon={deletePwaIcon}
         />
+        {savePaymentSettings ? (
+          <OwnerPaymentSettingsSection
+            saved={paymentSettingsSaved ?? defaultOwnerPaymentSettings()}
+            storage={paymentSettingsStorage}
+            loadError={paymentSettingsError}
+            onSave={savePaymentSettings}
+          />
+        ) : null}
+        <OwnerRobokassaComingSoonSection />
         <OwnerTelegramNotifications />
       </div>
     );
@@ -1547,6 +1585,177 @@ const fieldClass =
 
 const tinyButton =
   "inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3 text-xs text-muted";
+
+function OwnerPaymentSettingsSection({
+  saved,
+  storage,
+  loadError,
+  onSave,
+}: {
+  saved: OwnerPaymentSettings;
+  storage: "ready" | "missing";
+  loadError: string;
+  onSave: (settings: OwnerPaymentSettings) => Promise<{ ok: true } | { ok: false; message: string }>;
+}) {
+  const [draft, setDraft] = useState<OwnerPaymentSettings>(saved);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ tone: "error" | "success"; text: string } | null>(null);
+  const unavailable = storage === "missing";
+
+  useEffect(() => {
+    setDraft(saved);
+  }, [saved]);
+
+  useEffect(() => {
+    if (loadError) setNotice({ tone: "error", text: loadError });
+  }, [loadError]);
+
+  const save = async () => {
+    setNotice(null);
+    if (unavailable) {
+      setNotice({
+        tone: "error",
+        text: "Сохранение способов оплаты пока недоступно. Обновление базы ещё не применено.",
+      });
+      return;
+    }
+    if (draft.manualTransferInstructions.length > MANUAL_TRANSFER_INSTRUCTIONS_MAX) {
+      setNotice({
+        tone: "error",
+        text: `Инструкция для перевода не длиннее ${MANUAL_TRANSFER_INSTRUCTIONS_MAX} символов.`,
+      });
+      return;
+    }
+    setBusy(true);
+    const result = await onSave({
+      onPickupEnabled: draft.onPickupEnabled,
+      manualTransferEnabled: draft.manualTransferEnabled,
+      manualTransferInstructions: draft.manualTransferInstructions.slice(0, MANUAL_TRANSFER_INSTRUCTIONS_MAX),
+    });
+    setBusy(false);
+    if (!result.ok) {
+      setNotice({ tone: "error", text: result.message });
+      return;
+    }
+    setNotice({ tone: "success", text: "Способы оплаты сохранены" });
+  };
+
+  return (
+    <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+      >
+        <span className="font-medium">Способы оплаты</span>
+        <ChevronDown className={`size-5 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open ? (
+        <div className="grid gap-4 border-t border-line px-4 py-5">
+          <p className="text-sm leading-6 text-muted">
+            Выберите, как гости смогут оплатить заказ. Онлайн-оплата появится позже.
+          </p>
+          <label className={`flex items-center gap-3 text-sm ${unavailable ? "opacity-60" : ""}`}>
+            <input
+              type="checkbox"
+              checked={draft.onPickupEnabled}
+              disabled={unavailable || busy}
+              onChange={(event) =>
+                setDraft((current) => ({ ...current, onPickupEnabled: event.target.checked }))
+              }
+              className="size-4 accent-[#3dbe7a]"
+            />
+            Оплата при получении
+          </label>
+          <label className={`flex items-center gap-3 text-sm ${unavailable ? "opacity-60" : ""}`}>
+            <input
+              type="checkbox"
+              checked={draft.manualTransferEnabled}
+              disabled={unavailable || busy}
+              onChange={(event) =>
+                setDraft((current) => ({ ...current, manualTransferEnabled: event.target.checked }))
+              }
+              className="size-4 accent-[#3dbe7a]"
+            />
+            Перевод по реквизитам
+          </label>
+          <Field label="Инструкция для перевода">
+            <textarea
+              value={draft.manualTransferInstructions}
+              maxLength={MANUAL_TRANSFER_INSTRUCTIONS_MAX}
+              disabled={unavailable || busy || !draft.manualTransferEnabled}
+              onChange={(event) =>
+                setDraft((current) => ({
+                  ...current,
+                  manualTransferInstructions: event.target.value.slice(0, MANUAL_TRANSFER_INSTRUCTIONS_MAX),
+                }))
+              }
+              className="min-h-28 w-full resize-y rounded-2xl border border-line bg-background px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted/70 focus:border-accent/60 disabled:opacity-60"
+              placeholder="Номер карты, СБП или другие реквизиты для гостя"
+            />
+            <p className="text-xs text-muted">
+              {draft.manualTransferInstructions.length} / {MANUAL_TRANSFER_INSTRUCTIONS_MAX}
+            </p>
+          </Field>
+          <label className="flex items-center gap-3 text-sm opacity-60">
+            <input type="checkbox" checked={false} disabled className="size-4 accent-[#3dbe7a]" />
+            Онлайн-оплата (пока недоступна)
+          </label>
+          {notice ? (
+            <p className={`text-sm ${notice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`} role="status">
+              {notice.text}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => void save()}
+            disabled={busy || unavailable}
+            className="h-12 rounded-full bg-accent px-5 text-sm font-medium text-[#062117] disabled:opacity-60"
+          >
+            {busy ? "Сохраняем…" : "Сохранить способы оплаты"}
+          </button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function OwnerRobokassaComingSoonSection() {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+      >
+        <span className="min-w-0">
+          <span className="block font-medium">Онлайн-оплата — Robokassa</span>
+          <span className="mt-1 block text-sm font-medium text-accent">Robokassa — в разработке</span>
+        </span>
+        <ChevronDown className={`size-5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open ? (
+        <div className="grid gap-4 border-t border-line px-4 py-5">
+          <div
+            className="rounded-2xl border border-accent/35 bg-accent/10 px-4 py-3"
+            role="status"
+          >
+            <p className="text-sm font-semibold text-foreground">Robokassa — в разработке</p>
+            <p className="mt-2 text-sm leading-6 text-muted">
+              Подключение онлайн-оплаты через Robokassa пока недоступно. Мы работаем над этой функцией.
+              О подключении сообщим дополнительно.
+            </p>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
 
 function OwnerThemeSection({
   saved,

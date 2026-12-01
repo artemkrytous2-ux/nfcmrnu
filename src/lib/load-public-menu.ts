@@ -1,5 +1,9 @@
 import { cacheLife, cacheTag } from "next/cache";
 import { isMissingKindColumn } from "@/lib/business-kind";
+import {
+  DEFAULT_GUEST_PAYMENT_OPTIONS,
+  loadGuestPaymentOptionsForBusiness,
+} from "@/lib/guest-payment-options";
 import { isMissingThemeColumn } from "@/lib/menu-theme";
 import {
   buildPublicMenuData,
@@ -12,6 +16,7 @@ import {
   unavailablePublicMenu,
 } from "@/lib/public-menu";
 import { publicMenuCacheTag } from "@/lib/public-menu-cache";
+import { createServiceRoleClient } from "@/lib/supabase-service-role";
 import { getSupabaseServerUrl } from "@/lib/supabase-url";
 
 type RestError = { code?: string; message?: string };
@@ -37,14 +42,21 @@ async function readPublishedMenu(slug: string): Promise<PublicMenuData> {
   const business = await loadPublishedBusiness(url, key, slug);
   if (!business) return unavailablePublicMenu(slug);
 
-  const [categories, products] = await Promise.all([
+  const [categories, products, paymentOptions] = await Promise.all([
     loadCategories(url, key, business.id),
     loadProducts(url, key, business.id),
+    loadPaymentOptions(business.id),
   ]);
   if (!categories || !products) return unavailablePublicMenu(slug);
 
   // business.id is used only for scoped queries and is not returned to the client.
-  return buildPublicMenuData(slug, business, categories, products);
+  return buildPublicMenuData(slug, business, categories, products, paymentOptions);
+}
+
+async function loadPaymentOptions(businessId: string) {
+  const admin = createServiceRoleClient();
+  if (!admin) return { ...DEFAULT_GUEST_PAYMENT_OPTIONS };
+  return loadGuestPaymentOptionsForBusiness(admin, businessId);
 }
 
 async function loadPublishedBusiness(url: string, key: string, slug: string) {

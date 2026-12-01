@@ -1,5 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendTelegramMessage } from "@/lib/telegram-bot-api";
+import {
+  buildOrderInlineKeyboard,
+  paymentMethodLabel,
+} from "@/lib/telegram-order-keyboards";
 
 const TELEGRAM_TEXT_MAX = 3900;
 const DEFAULT_LIMIT = 40;
@@ -19,6 +23,7 @@ type ClaimedJob = {
 type OrderRow = {
   id: string;
   business_id: string;
+  status: string;
   pickup: string;
   pickup_time: string | null;
   customer_name: string;
@@ -26,6 +31,11 @@ type OrderRow = {
   comment: string;
   channel: string;
   total: number;
+};
+
+type PaymentRow = {
+  method: string;
+  status: string;
 };
 
 type OrderItemRow = {
@@ -108,14 +118,24 @@ async function processOneJob(
     return markFailed(admin, job, "order missing", false);
   }
 
+  const payment = await loadLatestPayment(admin, job.order_id, job.business_id);
   const items = await loadOrderItems(admin, job.order_id);
-  const text = formatOrderMessage(order, items, recipient.label);
+  const text = formatOrderMessage(order, items, recipient.label, payment);
+  const replyMarkup = buildOrderInlineKeyboard(order.id, {
+    orderStatus: order.status,
+    paymentMethod: payment?.method ?? null,
+    paymentStatus: payment?.status ?? null,
+  });
 
   // Heartbeat lease right before HTTP send. If stale, do not send.
   const alive = await touchClaim(admin, job);
   if (!alive) return "stale";
 
-  const sent = await sendTelegramMessage(chatId, text);
+  const sent = await sendTelegramMessage(
+    chatId,
+    text,
+    replyMarkup ? { replyMarkup } : undefined,
+  );
   if (sent.ok) {
     const ok = await markSent(admin, job);
     return ok ? "sent" : "stale";
@@ -198,7 +218,7 @@ async function loadOrder(
   const { data, error } = await admin
     .from("orders")
     .select(
-      "id, business_id, pickup, pickup_time, customer_name, customer_phone, comment, channel, total",
+      "id, business_id, status, pickup, pickup_time, customer_name, customer_phone, comment, channel, total",
     )
     .eq("id", orderId)
     .eq("business_id", businessId)
@@ -210,6 +230,7 @@ async function loadOrder(
   return {
     id: data.id,
     business_id: String(data.business_id ?? ""),
+    status: String(data.status ?? ""),
     pickup: String(data.pickup ?? ""),
     pickup_time: typeof data.pickup_time === "string" ? data.pickup_time : null,
     customer_name: String(data.customer_name ?? ""),
@@ -218,6 +239,25 @@ async function loadOrder(
     channel: String(data.channel ?? ""),
     total: data.total,
   };
+}
+
+async function loadLatestPayment(
+  admin: SupabaseClient,
+  orderId: string,
+  businessId: string,
+): Promise<PaymentRow | null> {
+  const { data, error } = await admin
+    .from("order_payments")
+    .select("method, status")
+    .eq("order_id", orderId)
+    .eq("business_id", businessId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  if (typeof data.method !== "string" || typeof data.status !== "string") return null;
+  return { method: data.method, status: data.status };
 }
 
 async function loadOrderItems(admin: SupabaseClient, orderId: string): Promise<OrderItemRow[]> {
@@ -235,7 +275,12 @@ async function loadOrderItems(admin: SupabaseClient, orderId: string): Promise<O
   }));
 }
 
-function formatOrderMessage(order: OrderRow, items: OrderItemRow[], recipientLabel: string) {
+function formatOrderMessage(
+  order: OrderRow,
+  items: OrderItemRow[],
+  recipientLabel: string,
+  payment: PaymentRow | null,
+) {
   const code = shortOrderCode(order.id);
   const lines: string[] = [];
   lines.push(`NFCMENU · новый заказ #${code}`);
@@ -244,6 +289,8 @@ function formatOrderMessage(order: OrderRow, items: OrderItemRow[], recipientLab
   lines.push(`Гость: ${clip(order.customer_name, 80)}`);
   lines.push(`Телефон: ${clip(order.customer_phone, 40)}`);
   lines.push(`Канал гостя: ${order.channel === "max" ? "MAX" : "Telegram"}`);
+  const payLabel = paymentMethodLabel(payment?.method ?? null);
+  if (payLabel) lines.push(`Оплата: ${payLabel}`);
   lines.push("");
   lines.push("Состав:");
 

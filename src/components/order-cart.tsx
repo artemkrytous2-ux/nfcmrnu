@@ -20,6 +20,12 @@ import {
   type OrderChannel,
   type Pickup,
 } from "@/lib/order";
+import {
+  enabledGuestPaymentMethods,
+  guestPaymentMethodLabel,
+  type GuestPaymentMethod,
+  type GuestPaymentOptions,
+} from "@/lib/guest-payment-options";
 
 const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() || "";
 
@@ -34,7 +40,6 @@ type PlacedOrderInfo = {
   message: string;
   channel: OrderChannel;
   orderPhone: string;
-  messengerOpened: boolean;
 };
 
 export function OrderCart({
@@ -60,6 +65,11 @@ export function OrderCart({
   const [phone, setPhone] = useState("");
   const [comment, setComment] = useState("");
   const [channel, setChannel] = useState<OrderChannel | "">("");
+  const [paymentMethod, setPaymentMethod] = useState<GuestPaymentMethod | "">("");
+  const [paymentOptions, setPaymentOptions] = useState<GuestPaymentOptions>(() => ({
+    onPickupEnabled: venue.paymentOnPickupEnabled !== false,
+    manualTransferEnabled: venue.paymentManualTransferEnabled === true,
+  }));
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [placed, setPlaced] = useState<PlacedOrderInfo | null>(null);
@@ -68,6 +78,10 @@ export function OrderCart({
   const idempotencyKeyRef = useRef<string | null>(null);
 
   const channels = availableChannels(venue.channels, venue.orderEnabled !== false);
+  const paymentMethods = useMemo(
+    () => enabledGuestPaymentMethods(paymentOptions),
+    [paymentOptions.onPickupEnabled, paymentOptions.manualTransferEnabled],
+  );
   const lines = useMemo<CartLine[]>(() => {
     return dishes.flatMap((dish) => {
       const quantity = quantities[dish.id] ?? 0;
@@ -83,6 +97,55 @@ export function OrderCart({
     if (channel && !channels.includes(channel)) setChannel("");
   }, [channel, channels]);
 
+  useEffect(() => {
+    setPaymentOptions({
+      onPickupEnabled: venue.paymentOnPickupEnabled !== false,
+      manualTransferEnabled: venue.paymentManualTransferEnabled === true,
+    });
+  }, [venue.paymentOnPickupEnabled, venue.paymentManualTransferEnabled]);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const response = await fetch(`/api/m/${encodeURIComponent(slug)}/payment-options`, {
+          method: "GET",
+          headers: { Accept: "application/json" },
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          ok?: boolean;
+          onPickupEnabled?: boolean;
+          manualTransferEnabled?: boolean;
+        } | null;
+        if (!active || !response.ok || !payload?.ok) return;
+        setPaymentOptions({
+          onPickupEnabled: payload.onPickupEnabled !== false,
+          manualTransferEnabled: payload.manualTransferEnabled === true,
+        });
+      } catch {
+        // Оставляем значения из SSR / defaults.
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [slug]);
+
+  useEffect(() => {
+    if (paymentMethods.length === 1) {
+      setPaymentMethod(paymentMethods[0]);
+      return;
+    }
+    if (paymentMethods.length === 0) {
+      setPaymentMethod("");
+      return;
+    }
+    if (paymentMethod && !paymentMethods.includes(paymentMethod)) {
+      setPaymentMethod("");
+    }
+  }, [paymentMethods, paymentMethod]);
+
   const orderFingerprint = useMemo(
     () =>
       JSON.stringify({
@@ -92,9 +155,10 @@ export function OrderCart({
         phone: phone.trim(),
         comment: comment.trim(),
         channel,
+        paymentMethod,
         quantities,
       }),
-    [pickup, pickupTime, name, phone, comment, channel, quantities],
+    [pickup, pickupTime, name, phone, comment, channel, paymentMethod, quantities],
   );
   const orderFingerprintRef = useRef(orderFingerprint);
 
@@ -156,6 +220,10 @@ export function OrderCart({
       setError(channels.length === 0 ? "Заведение ещё не подключило отправку заказа" : "Выберите Telegram или MAX");
       return;
     }
+    if (paymentMethods.length > 0 && !paymentMethod) {
+      setError("Выберите способ оплаты");
+      return;
+    }
 
     if (!idempotencyKeyRef.current) {
       idempotencyKeyRef.current = newGuestOrderIdempotencyKey();
@@ -176,6 +244,7 @@ export function OrderCart({
           customerPhone: phone,
           comment,
           channel,
+          paymentMethod: paymentMethods.length > 0 ? paymentMethod : null,
           items: lines.map((line) => ({ productId: line.id, quantity: line.quantity })),
           // Для replay сервер сам пропустит CAPTCHA; токен нужен только новому create.
           turnstileToken,
@@ -247,20 +316,19 @@ export function OrderCart({
         channel: serverChannel,
         destinationPhone: payload.orderPhone?.trim() || venue.orderPhone,
         orderCode: payload.orderCode,
+        paymentMethodLabel:
+          paymentMethod && paymentMethods.includes(paymentMethod)
+            ? guestPaymentMethodLabel[paymentMethod]
+            : undefined,
       });
 
-      const messengerOpened = openMessenger({
-        channel: serverChannel,
-        orderPhone: payload.orderPhone?.trim() || venue.orderPhone,
-        message: text,
-      });
-
+      // Мессенджер не открываем автоматически — клиент остаётся на странице меню.
+      // Открыть Telegram/MAX можно вручную кнопкой ниже.
       setPlaced({
         orderCode: payload.orderCode,
         message: text,
         channel: serverChannel,
         orderPhone: payload.orderPhone?.trim() || venue.orderPhone,
-        messengerOpened,
       });
       setTurnstileToken("");
       onClear();
@@ -380,6 +448,24 @@ export function OrderCart({
           )}
         </div>
 
+        {paymentMethods.length > 0 ? (
+          <div className="mt-5">
+            <p className="text-sm">Способ оплаты</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {paymentMethods.map((method) => (
+                <button
+                  key={method}
+                  type="button"
+                  onClick={() => setPaymentMethod(method)}
+                  className={pill(paymentMethod === method)}
+                >
+                  {guestPaymentMethodLabel[method]}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         {TURNSTILE_SITE_KEY ? (
           <TurnstileWidget siteKey={TURNSTILE_SITE_KEY} onToken={setTurnstileToken} />
         ) : (
@@ -410,9 +496,8 @@ export function OrderCart({
           <div className="mt-5 rounded-2xl border border-line bg-background p-4">
             <p className="text-sm text-accent">Заказ № {placed.orderCode} сохранён</p>
             <p className="mt-2 text-sm leading-6 text-muted">
-              {placed.messengerOpened
-                ? `Мессенджер открыт с текстом заказа. В Telegram это чат номера ${placed.orderPhone || venue.orderPhone}. В MAX текст уже набран, чат выбирается в приложении.`
-                : `Заказ уже в системе заведения. Не удалось автоматически открыть ${channelLabel[placed.channel]} — скопируйте текст ниже и отправьте кассиру вручную.`}
+              Заказ уже в системе заведения. При желании откройте {channelLabel[placed.channel]}{" "}
+              вручную или скопируйте текст ниже.
             </p>
             <pre className="mt-4 whitespace-pre-wrap font-sans text-sm leading-6">{placed.message}</pre>
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">

@@ -8,6 +8,7 @@ type Body = {
   customerPhone?: unknown;
   comment?: unknown;
   channel?: unknown;
+  paymentMethod?: unknown;
   items?: unknown;
   turnstileToken?: unknown;
 };
@@ -40,6 +41,12 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     customerPhone: typeof body.customerPhone === "string" ? body.customerPhone : "",
     comment: typeof body.comment === "string" ? body.comment : "",
     channel: typeof body.channel === "string" ? body.channel : "",
+    paymentMethod:
+      typeof body.paymentMethod === "string"
+        ? body.paymentMethod
+        : body.paymentMethod === null
+          ? null
+          : "",
     items,
     turnstileToken: typeof body.turnstileToken === "string" ? body.turnstileToken : "",
   });

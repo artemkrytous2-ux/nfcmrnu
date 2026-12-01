@@ -7,8 +7,11 @@ type SiteverifyResponse = {
   cdata?: string;
 };
 
-/** Только прод-хост приложения (см. next.config SITE_HOST). www не используется. */
+/** Прод-хост приложения (см. next.config SITE_HOST). www не используется. */
 export const TURNSTILE_ALLOWED_HOSTNAMES = new Set<string>(["nfcmenu.pro"]);
+
+/** Только для local `next dev`: Siteverify hostname с localhost. */
+const TURNSTILE_DEV_HOSTNAMES = new Set<string>(["localhost", "127.0.0.1"]);
 
 /** Должен совпадать с `action` виджета на форме гостевого заказа. */
 export const TURNSTILE_EXPECTED_ACTION = "guest_order";
@@ -23,7 +26,11 @@ export function isAllowedTurnstileHostname(hostname: unknown): hostname is strin
   if (typeof hostname !== "string") return false;
   const host = hostname.trim().toLowerCase();
   if (!host) return false;
-  return TURNSTILE_ALLOWED_HOSTNAMES.has(host);
+  if (TURNSTILE_ALLOWED_HOSTNAMES.has(host)) return true;
+  if (process.env.NODE_ENV === "development" && TURNSTILE_DEV_HOSTNAMES.has(host)) {
+    return true;
+  }
+  return false;
 }
 
 export function isExpectedTurnstileAction(action: unknown): action is string {

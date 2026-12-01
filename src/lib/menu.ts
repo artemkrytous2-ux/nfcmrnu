@@ -15,6 +15,9 @@ export type Venue = {
   channels: OrderChannels;
   orderEnabled: boolean;
   callButtonEnabled: boolean;
+  /** Гостевые способы оплаты (без online). Если не заданы — defaults БД. */
+  paymentOnPickupEnabled?: boolean;
+  paymentManualTransferEnabled?: boolean;
 };
 
 export const SUB_DESCRIPTION_MAX = 150;

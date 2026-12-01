@@ -97,12 +97,16 @@ export function usePublicMenu(slug: string, initial?: PublicMenuData | null) {
         return;
       }
 
+      const paymentOptions = await fetchGuestPaymentOptions(slug);
+
+      if (!active) return;
       applySnapshot(
         buildPublicMenuData(
           slug,
           venue,
           (categoriesResult.data ?? []) as PublicCategoryRow[],
           (productsResult.data ?? []) as PublicProductRow[],
+          paymentOptions ?? undefined,
         ),
       );
     };
@@ -168,6 +172,27 @@ async function loadPublishedBusiness(supabase: ReturnType<typeof getPublicSupaba
   }
 
   return { venue: null, error: lastError };
+}
+
+async function fetchGuestPaymentOptions(slug: string) {
+  try {
+    const response = await fetch(`/api/m/${encodeURIComponent(slug)}/payment-options`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    const payload = (await response.json().catch(() => null)) as {
+      ok?: boolean;
+      onPickupEnabled?: boolean;
+      manualTransferEnabled?: boolean;
+    } | null;
+    if (!response.ok || !payload?.ok) return null;
+    return {
+      onPickupEnabled: payload.onPickupEnabled !== false,
+      manualTransferEnabled: payload.manualTransferEnabled === true,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function isMissingPromptColumn(error: { code?: string; message?: string } | null | undefined) {

@@ -1,11 +1,25 @@
 import { timingSafeEqual } from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { sendTelegramMessage } from "@/lib/telegram-bot-api";
+import {
+  cashierAcceptOrder,
+  cashierConfirmManualTransfer,
+  cashierMarkOrderReady,
+  type CashierActionResult,
+} from "@/lib/cashier-actions";
+import {
+  answerTelegramCallbackQuery,
+  editTelegramMessageReplyMarkup,
+  sendTelegramMessage,
+} from "@/lib/telegram-bot-api";
 import {
   TELEGRAM_LINK_BOT,
   hashTelegramStartPayload,
   isTelegramLinkStartPayload,
 } from "@/lib/telegram-bot-link";
+import {
+  buildOrderInlineKeyboard,
+  parseTelegramCashierCallback,
+} from "@/lib/telegram-order-keyboards";
 
 const START_RE = new RegExp(`^/start(?:@${TELEGRAM_LINK_BOT})?(?:\\s+(\\S+))?\\s*$`);
 
@@ -44,6 +58,12 @@ export async function handleTelegramWebhookUpdate(
   update: unknown,
   admin: SupabaseClient,
 ): Promise<TelegramWebhookHandleResult> {
+  const callback = extractCallbackQuery(update);
+  if (callback) {
+    await handleCashierCallback(admin, callback);
+    return { httpStatus: 200, body: { ok: true } };
+  }
+
   const message = extractMessage(update);
   if (!message) {
     return { httpStatus: 200, body: { ok: true } };
@@ -136,11 +156,119 @@ export async function handleTelegramWebhookUpdate(
   return { httpStatus: 200, body: { ok: true } };
 }
 
+type CallbackQueryInfo = {
+  id: string;
+  data: string;
+  chatId: string;
+  messageId: number;
+};
+
+async function handleCashierCallback(admin: SupabaseClient, callback: CallbackQueryInfo) {
+  const parsed = parseTelegramCashierCallback(callback.data);
+  if (!parsed) {
+    await answerTelegramCallbackQuery(callback.id, {
+      text: "Неизвестная команда",
+      showAlert: true,
+    });
+    return;
+  }
+
+  const input = {
+    orderId: parsed.orderId,
+    channel: "telegram" as const,
+    externalChatId: callback.chatId,
+  };
+
+  let result: CashierActionResult;
+  if (parsed.action === "pay") {
+    result = await cashierConfirmManualTransfer(admin, input);
+  } else if (parsed.action === "acc") {
+    result = await cashierAcceptOrder(admin, input);
+  } else {
+    result = await cashierMarkOrderReady(admin, input);
+  }
+
+  if (!result.ok) {
+    await answerTelegramCallbackQuery(callback.id, {
+      text: result.message,
+      showAlert: true,
+    });
+    return;
+  }
+
+  const nextMarkup = await resolveNextKeyboard(admin, result);
+  await editTelegramMessageReplyMarkup(callback.chatId, callback.messageId, nextMarkup);
+
+  await answerTelegramCallbackQuery(callback.id, {
+    text: successCallbackText(parsed.action, result.replay),
+  });
+}
+
+async function resolveNextKeyboard(admin: SupabaseClient, result: Extract<CashierActionResult, { ok: true }>) {
+  const orderStatus = result.orderStatus;
+  let paymentMethod: string | null = null;
+  let paymentStatus: string | null = result.paymentStatus ?? null;
+
+  // After accept/ready, payment method still needed for keyboard rules on `new` only;
+  // for accepted/done we mostly need orderStatus. Reload payment for accuracy after "pay".
+  const { data, error } = await admin
+    .from("order_payments")
+    .select("method, status")
+    .eq("order_id", result.orderId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!error && data && typeof data.method === "string") {
+    paymentMethod = data.method;
+    if (typeof data.status === "string") paymentStatus = data.status;
+  }
+
+  return buildOrderInlineKeyboard(result.orderId, {
+    orderStatus,
+    paymentMethod,
+    paymentStatus,
+  });
+}
+
+function successCallbackText(action: "pay" | "acc" | "rdy", replay: boolean) {
+  if (action === "pay") return replay ? "Оплата уже подтверждена" : "Оплата подтверждена";
+  if (action === "acc") return replay ? "Заказ уже принят" : "Заказ принят";
+  return replay ? "Заказ уже готов" : "Заказ готов";
+}
+
 function parseStartCommand(text: string): { isStart: boolean; payload: string | null } {
   const match = text.trim().match(START_RE);
   if (!match) return { isStart: false, payload: null };
   const payload = typeof match[1] === "string" && match[1].length > 0 ? match[1] : null;
   return { isStart: true, payload };
+}
+
+function extractCallbackQuery(update: unknown): CallbackQueryInfo | null {
+  if (!update || typeof update !== "object") return null;
+  const root = update as Record<string, unknown>;
+  const cq = root.callback_query;
+  if (!cq || typeof cq !== "object") return null;
+  const query = cq as Record<string, unknown>;
+  if (typeof query.id !== "string" || !query.id) return null;
+  if (typeof query.data !== "string" || !query.data) return null;
+
+  const message = query.message;
+  if (!message || typeof message !== "object") return null;
+  const msg = message as Record<string, unknown>;
+  if (typeof msg.message_id !== "number") return null;
+
+  const chat = msg.chat;
+  if (!chat || typeof chat !== "object") return null;
+  const chatObj = chat as Record<string, unknown>;
+  if (typeof chatObj.id !== "number" && typeof chatObj.id !== "string") return null;
+
+  return {
+    id: query.id,
+    data: query.data,
+    chatId: String(chatObj.id),
+    messageId: msg.message_id,
+  };
 }
 
 function extractMessage(update: unknown): { chatId: string; chatType: string; text: string | null } | null {

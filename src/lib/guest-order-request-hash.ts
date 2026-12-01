@@ -7,6 +7,8 @@ export type GuestOrderHashInput = {
   customerPhone: string;
   comment: string;
   channel: string;
+  /** on_pickup | manual_transfer | "" если способ не применим. */
+  paymentMethod: string;
   items: { productId: string; quantity: number }[];
 };
 
@@ -19,6 +21,8 @@ export function guestOrderRequestHash(input: GuestOrderHashInput) {
     }))
     .sort((a, b) => a.productId.localeCompare(b.productId));
 
+  const paymentMethod = (input.paymentMethod ?? "").trim().toLowerCase();
+
   const payload = JSON.stringify({
     pickup: input.pickup,
     pickupTime: input.pickup === "time" ? input.pickupTime.trim() : "",
@@ -26,6 +30,7 @@ export function guestOrderRequestHash(input: GuestOrderHashInput) {
     customerPhone: input.customerPhone.trim(),
     comment: input.comment.trim(),
     channel: input.channel,
+    paymentMethod,
     items,
   });
 

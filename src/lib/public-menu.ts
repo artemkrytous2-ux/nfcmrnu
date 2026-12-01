@@ -67,8 +67,14 @@ export function buildPublicMenuData(
   venue: PublicBusinessRow,
   categoryRows: PublicCategoryRow[],
   productRows: PublicProductRow[],
+  paymentOptions?: {
+    onPickupEnabled?: boolean;
+    manualTransferEnabled?: boolean;
+  },
 ): PublicMenuData {
   const kind = businessKind(venue.kind);
+  const onPickupEnabled = paymentOptions?.onPickupEnabled !== false;
+  const manualTransferEnabled = paymentOptions?.manualTransferEnabled === true;
   const categories = categoryRows
     .filter((category) => category.id && category.name.trim())
     .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "ru"))
@@ -112,6 +118,8 @@ export function buildPublicMenuData(
         },
         orderEnabled: venue.order_enabled !== false,
         callButtonEnabled: venue.call_button_enabled === true,
+        paymentOnPickupEnabled: onPickupEnabled,
+        paymentManualTransferEnabled: manualTransferEnabled,
       },
       categories,
       dishes,

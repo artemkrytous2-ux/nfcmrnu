@@ -1,7 +1,16 @@
 const TELEGRAM_API_TIMEOUT_MS = 10_000;
 const RETRYABLE_HTTP = new Set([408, 425, 429, 500, 502, 503, 504]);
 
-export type TelegramSendMessageResult =
+export type TelegramInlineKeyboardButton = {
+  text: string;
+  callback_data: string;
+};
+
+export type TelegramReplyMarkup = {
+  inline_keyboard: TelegramInlineKeyboardButton[][];
+};
+
+export type TelegramApiResult =
   | { ok: true }
   | {
       ok: false;
@@ -11,6 +20,9 @@ export type TelegramSendMessageResult =
       description?: string;
     };
 
+/** @deprecated Prefer TelegramApiResult; kept for existing call sites. */
+export type TelegramSendMessageResult = TelegramApiResult;
+
 /**
  * Server-only Bot API sendMessage.
  * Token stays in ENV; never log request URLs (they embed the token).
@@ -18,7 +30,49 @@ export type TelegramSendMessageResult =
 export async function sendTelegramMessage(
   chatId: string,
   text: string,
-): Promise<TelegramSendMessageResult> {
+  options?: { replyMarkup?: TelegramReplyMarkup },
+): Promise<TelegramApiResult> {
+  const body: Record<string, unknown> = {
+    chat_id: chatId,
+    text,
+    disable_web_page_preview: true,
+  };
+  if (options?.replyMarkup) {
+    body.reply_markup = options.replyMarkup;
+  }
+  return telegramApi("sendMessage", body);
+}
+
+export async function answerTelegramCallbackQuery(
+  callbackQueryId: string,
+  options?: { text?: string; showAlert?: boolean },
+): Promise<TelegramApiResult> {
+  const body: Record<string, unknown> = {
+    callback_query_id: callbackQueryId,
+  };
+  const text = options?.text?.trim();
+  if (text) body.text = text.slice(0, 200);
+  if (options?.showAlert === true) body.show_alert = true;
+  return telegramApi("answerCallbackQuery", body);
+}
+
+/**
+ * Update or clear inline keyboard on an existing message.
+ * Pass `replyMarkup: null` (or empty keyboard) to remove buttons.
+ */
+export async function editTelegramMessageReplyMarkup(
+  chatId: string,
+  messageId: number,
+  replyMarkup: TelegramReplyMarkup | null,
+): Promise<TelegramApiResult> {
+  return telegramApi("editMessageReplyMarkup", {
+    chat_id: chatId,
+    message_id: messageId,
+    reply_markup: replyMarkup ?? { inline_keyboard: [] },
+  });
+}
+
+async function telegramApi(method: string, body: Record<string, unknown>): Promise<TelegramApiResult> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!token) {
     return {
@@ -31,14 +85,10 @@ export async function sendTelegramMessage(
 
   let response: Response;
   try {
-    response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        disable_web_page_preview: true,
-      }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(TELEGRAM_API_TIMEOUT_MS),
       cache: "no-store",
     });
@@ -92,6 +142,8 @@ function isRetryableTelegramError(code: number, description: string) {
   if (/bot was blocked|chat not found|user is deactivated|forbidden|chat_id is empty|unauthorized/i.test(text)) {
     return false;
   }
+  // "message is not modified" on edit — not retryable noise.
+  if (/message is not modified/i.test(text)) return false;
   return false;
 }
 

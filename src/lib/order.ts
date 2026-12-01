@@ -23,6 +23,7 @@ export type OrderDraft = {
   channel: OrderChannel;
   destinationPhone: string;
   orderCode?: string;
+  paymentMethodLabel?: string;
 };
 
 export const CART_STORAGE_KEY = "nfcmenu.cart.v1";
@@ -109,6 +110,7 @@ export function buildOrderMessage(order: OrderDraft) {
     "",
     `Итого: ${formatPrice(order.total)}`,
     `Когда: ${when}`,
+    ...(order.paymentMethodLabel ? [`Оплата: ${order.paymentMethodLabel}`] : []),
     "",
     `Имя: ${order.name.trim()}`,
     `Телефон: ${order.phone.trim()}`,

@@ -469,6 +469,8 @@ async function upload(supabase: SupabaseClient, path: string, file: File) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const { error } = await supabase.storage.from("menu-photos").upload(path, bytes, {
     contentType: "image/jpeg",
+    // Unique object paths (timestamp in filename) → long browser/CDN cache is safe.
+    cacheControl: "31536000",
     upsert: false,
   });
   return {

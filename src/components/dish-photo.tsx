@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { isSupabasePublicStorageUrl } from "@/lib/supabase-url";
 
 export function DishPhoto({
@@ -19,13 +19,15 @@ export function DishPhoto({
   /** Used with Next.js image optimization for remote Storage URLs. */
   sizes?: string;
 }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [src]);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const failed = Boolean(src) && failedSrc === src;
   const showImage = Boolean(src) && !failed;
   const optimize = showImage && canOptimizeRemote(src);
 
   return (
     <div className={`menu-photo relative overflow-hidden ${className}`}>
+      {/* Stable size box + soft placeholder until the first paint / on error. */}
+      <div className="menu-photo-fallback absolute inset-0" aria-hidden="true" />
       {showImage ? (
         optimize ? (
           <Image
@@ -36,7 +38,7 @@ export function DishPhoto({
             priority={priority}
             decoding="async"
             className="object-cover"
-            onError={() => setFailed(true)}
+            onError={() => setFailedSrc(src)}
           />
         ) : (
           // data:/blob:/external URLs and failed-optimizer fallbacks stay as plain img.
@@ -44,16 +46,14 @@ export function DishPhoto({
           <img
             src={src}
             alt={alt}
-            className="h-full w-full object-cover"
+            className="absolute inset-0 h-full w-full object-cover"
             loading={priority ? "eager" : "lazy"}
             decoding="async"
             fetchPriority={priority ? "high" : "auto"}
-            onError={() => setFailed(true)}
+            onError={() => setFailedSrc(src)}
           />
         )
-      ) : (
-        <div className="menu-photo-fallback h-full w-full" />
-      )}
+      ) : null}
     </div>
   );
 }

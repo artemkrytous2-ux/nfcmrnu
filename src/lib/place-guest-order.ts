@@ -9,6 +9,12 @@ import {
   normalizeGuestPaymentMethod,
   type GuestPaymentMethod,
 } from "@/lib/guest-payment-options";
+import {
+  primaryOrderChannelForDb,
+  resolveOwnerClientContactChannels,
+  type OrderChannel,
+  type OrderDbChannel,
+} from "@/lib/order";
 import { createServiceRoleClient } from "@/lib/supabase-service-role";
 import { PUBLIC_MENU_SLUG_PATTERN } from "@/lib/public-menu";
 import { turnstileConfigured, verifyTurnstileToken } from "@/lib/turnstile";
@@ -28,7 +34,8 @@ export type PlaceGuestOrderInput = {
   customerName: string;
   customerPhone: string;
   comment: string;
-  channel: string;
+  /** Игнорируется: orders.channel берётся из клиентских флагов venue (в т.ч. none). */
+  channel?: string | null;
   /** on_pickup | manual_transfer | пусто, если оба способа выключены. */
   paymentMethod?: string | null;
   items: { productId: string; quantity: number }[];
@@ -41,7 +48,13 @@ export type GuestOrderResult = {
   total: number;
   venueName: string;
   orderPhone: string;
-  channel: "telegram" | "max";
+  /** Значение orders.channel (telegram|max|none после миграции 66). */
+  channel: OrderDbChannel;
+  /**
+   * Каналы уведомлений владельцу: active Telegram recipients бота.
+   * НЕ telegram_enabled/max_enabled. MAX-уведомления пока не реализованы.
+   */
+  notificationChannels: Array<"telegram" | "max">;
   items: { name: string; unitPrice: number; quantity: number }[];
   replay: boolean;
 };
@@ -113,12 +126,20 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
   if (venue.order_enabled === false) {
     return { ok: false, status: 400, message: "Заведение временно не принимает заказы" };
   }
-  if (parsed.value.channel === "telegram" && !venue.telegram_enabled) {
-    return { ok: false, status: 400, message: "Telegram для этого заведения выключен" };
-  }
-  if (parsed.value.channel === "max" && !venue.max_enabled) {
-    return { ok: false, status: 400, message: "MAX для этого заведения выключен" };
-  }
+
+  // Клиентская связь (кнопки гостя) → только метка orders.channel (в т.ч. none).
+  // Приём заказа уже проверен через order_enabled выше.
+  // Уведомления владельцу — active bot recipients, независимо от клиентских флагов.
+  const clientContact = resolveOwnerClientContactChannels(
+    {
+      telegram: venue.telegram_enabled === true,
+      max: venue.max_enabled === true,
+    },
+    true,
+  );
+  const ownerChannel = primaryOrderChannelForDb(clientContact);
+
+  const notificationChannels = await loadBotNotificationChannels(admin, venue.id);
 
   const methodNorm = normalizeGuestPaymentMethod(input.paymentMethod);
   if (methodNorm === "invalid") {
@@ -137,6 +158,9 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
 
   const hashInput = {
     ...parsed.value,
+    // orders.channel для place_order; набор бот-уведомлений в хэш не входит
+    // (получатели могут меняться без изменения состава заказа гостя).
+    channel: ownerChannel,
     paymentMethod: methodNorm ?? "",
   };
   const requestHash = guestOrderRequestHash(hashInput);
@@ -178,7 +202,7 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
     p_customer_name: parsed.value.customerName,
     p_customer_phone: parsed.value.customerPhone,
     p_comment: parsed.value.comment,
-    p_channel: parsed.value.channel,
+    p_channel: ownerChannel,
     p_items: parsed.value.items.map((item) => ({
       product_id: item.productId,
       quantity: item.quantity,
@@ -228,7 +252,8 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
         total: 0,
         venueName: venue.name.trim() || slug,
         orderPhone: typeof venue.order_phone === "string" ? venue.order_phone : "",
-        channel: parsed.value.channel,
+        channel: ownerChannel,
+        notificationChannels,
         items: [],
         replay: placed.replay,
       },
@@ -243,7 +268,8 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
       total: details.total,
       venueName: venue.name.trim() || slug,
       orderPhone: typeof venue.order_phone === "string" ? venue.order_phone : "",
-      channel: parsed.value.channel,
+      channel: ownerChannel,
+      notificationChannels,
       items: details.items,
       replay: placed.replay,
     },
@@ -316,7 +342,6 @@ type ParsedPayload = {
   customerName: string;
   customerPhone: string;
   comment: string;
-  channel: "telegram" | "max";
   items: { productId: string; quantity: number }[];
 };
 
@@ -351,10 +376,6 @@ function parsePayload(
     return { ok: false, status: 400, message: "Слишком длинный комментарий" };
   }
 
-  if (input.channel !== "telegram" && input.channel !== "max") {
-    return { ok: false, status: 400, message: "Выберите Telegram или MAX" };
-  }
-
   if (!Array.isArray(input.items) || input.items.length < 1 || input.items.length > 30) {
     return { ok: false, status: 400, message: "В заказе должно быть от 1 до 30 позиций" };
   }
@@ -384,10 +405,28 @@ function parsePayload(
       customerName,
       customerPhone,
       comment,
-      channel: input.channel,
       items: [...merged.entries()].map(([productId, quantity]) => ({ productId, quantity })),
     },
   };
+}
+
+/**
+ * Каналы уведомлений владельцу: активные привязки Telegram-бота.
+ * Не использует telegram_enabled / max_enabled. MAX-уведомления пока не реализованы.
+ */
+async function loadBotNotificationChannels(
+  admin: NonNullable<ReturnType<typeof createServiceRoleClient>>,
+  businessId: string,
+): Promise<OrderChannel[]> {
+  const { data, error } = await admin
+    .from("business_notification_recipients")
+    .select("channel")
+    .eq("business_id", businessId)
+    .eq("channel", "telegram")
+    .eq("active", true);
+
+  if (error || !Array.isArray(data) || data.length === 0) return [];
+  return ["telegram"];
 }
 
 function shortOrderCode(orderId: string) {
@@ -403,8 +442,15 @@ function mapPlaceOrderError(message: string) {
   if (/ключ запроса уже использован/i.test(text)) return "Ключ запроса уже использован для другого заказа";
   if (/некорректный ключ/i.test(text)) return "Некорректный ключ запроса";
   if (/заведение не найдено/i.test(text)) return "Заведение не найдено";
-  if (/telegram/i.test(text)) return "Telegram для этого заведения выключен";
-  if (/\bmax\b/i.test(text)) return "MAX для этого заведения выключен";
+  if (/неизвестный способ связи/i.test(text)) {
+    return "Заказы временно недоступны: не применено обновление базы (миграция 66).";
+  }
+  if (/telegram для этого заведения выключен/i.test(text)) {
+    return "Заказы временно недоступны: не применено обновление базы (миграция 66).";
+  }
+  if (/max для этого заведения выключен/i.test(text)) {
+    return "Заказы временно недоступны: не применено обновление базы (миграция 66).";
+  }
   if (/товар недоступен/i.test(text)) return "Товар недоступен";
   if (/неверное количество/i.test(text)) return "Неверное количество";
   if (/некорректный способ оплаты/i.test(text)) return "Некорректный способ оплаты";

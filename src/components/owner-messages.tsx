@@ -16,11 +16,14 @@ type OwnerMessage = {
 const COLLAPSE_KEY = "nfcmenu.owner.messages.collapsed";
 
 function readCollapsedPreference() {
-  if (typeof window === "undefined") return false;
+  // Первая загрузка / SSR: свёрнуто. Явное «0» в localStorage — раскрыто.
+  if (typeof window === "undefined") return true;
   try {
-    return window.localStorage.getItem(COLLAPSE_KEY) === "1";
+    const raw = window.localStorage.getItem(COLLAPSE_KEY);
+    if (raw === null) return true;
+    return raw === "1";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -32,18 +35,20 @@ function writeCollapsedPreference(collapsed: boolean) {
   }
 }
 
-export function OwnerMessages() {
+export function OwnerMessages({
+  startExpanded = false,
+}: {
+  /** When true, open immediately (lazy mount after user click / restored preference). */
+  startExpanded?: boolean;
+} = {}) {
   const [messages, setMessages] = useState<OwnerMessage[] | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [error, setError] = useState("");
   const [pendingId, setPendingId] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    setCollapsed(readCollapsedPreference());
-    setReady(true);
-  }, []);
+  const [collapsed, setCollapsed] = useState(() =>
+    startExpanded ? false : readCollapsedPreference(),
+  );
+  const ready = true;
 
   const load = useCallback(async () => {
     setError("");
@@ -64,8 +69,12 @@ export function OwnerMessages() {
     );
   }, []);
 
+  // Fetch once mounted (lazy section only mounts when needed / restored open).
   useEffect(() => {
-    void load();
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [load]);
 
   const toggleCollapsed = () => {
@@ -97,7 +106,7 @@ export function OwnerMessages() {
         <button
           type="button"
           onClick={toggleCollapsed}
-          aria-expanded={ready ? !collapsed : true}
+          aria-expanded={ready ? !collapsed : false}
           aria-controls="owner-messages-panel"
           className="flex min-w-0 flex-1 items-center gap-3 text-left"
         >

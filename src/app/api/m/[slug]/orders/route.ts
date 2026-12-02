@@ -7,7 +7,6 @@ type Body = {
   customerName?: unknown;
   customerPhone?: unknown;
   comment?: unknown;
-  channel?: unknown;
   paymentMethod?: unknown;
   items?: unknown;
   turnstileToken?: unknown;
@@ -40,7 +39,7 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     customerName: typeof body.customerName === "string" ? body.customerName : "",
     customerPhone: typeof body.customerPhone === "string" ? body.customerPhone : "",
     comment: typeof body.comment === "string" ? body.comment : "",
-    channel: typeof body.channel === "string" ? body.channel : "",
+    // Канал уведомлений задаёт владелец на сервере; клиентский channel игнорируется.
     paymentMethod:
       typeof body.paymentMethod === "string"
         ? body.paymentMethod
@@ -65,6 +64,7 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     venueName: order.venueName,
     orderPhone: order.orderPhone,
     channel: order.channel,
+    notificationChannels: order.notificationChannels,
     items: order.items,
   });
 }

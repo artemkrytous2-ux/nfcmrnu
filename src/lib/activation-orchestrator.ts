@@ -571,8 +571,17 @@ async function transferMedia(
   productMap: Map<string, string>,
 ) {
   const bannerSource = payload.menu.venue.banner.trim();
+  const stamp = Date.now();
+
   if (bannerSource) {
-    const bannerPath = await resolveCopiedPath(admin, requestId, businessId, "banner", "banner.jpg", bannerSource);
+    const bannerPath = await resolveCopiedPath(
+      admin,
+      requestId,
+      businessId,
+      "banner",
+      `banner-${stamp}.jpg`,
+      bannerSource,
+    );
     if (bannerPath) {
       const { error } = await admin.from("businesses").update({ banner_path: bannerPath }).eq("id", businessId);
       if (error) throw new Error("Не удалось сохранить путь баннера");
@@ -585,7 +594,7 @@ async function transferMedia(
       requestId,
       businessId,
       "pwa-icon",
-      "icon.jpg",
+      `icon-${stamp}.jpg`,
       payload.pwaIconPath.trim(),
       { allowRemote: false },
     );
@@ -605,7 +614,7 @@ async function transferMedia(
       requestId,
       businessId,
       "products",
-      `${productId}.jpg`,
+      `${productId}-${stamp}.jpg`,
       source,
     );
     if (!imagePath) continue;
@@ -657,9 +666,11 @@ async function resolveCopiedPath(
   const contentType =
     downloaded.data.type ||
     (safeExt === "png" ? "image/png" : safeExt === "webp" ? "image/webp" : "image/jpeg");
+  // Unique dest names (timestamp) + no upsert → safe with long Cache-Control.
   const uploaded = await admin.storage.from(MENU_PHOTOS_BUCKET).upload(dest, downloaded.data, {
     contentType,
-    upsert: true,
+    cacheControl: "31536000",
+    upsert: false,
   });
   if (uploaded.error) {
     throw new Error(`Не удалось скопировать файл в menu-photos (${folder})`);

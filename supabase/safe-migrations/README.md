@@ -49,6 +49,10 @@
 64-guest-order-payment-cashier-actions.sql
                                          ← place_guest + p_payment_method; cashier_* RPC
                                            (telegram|max); assert_active_cashier_recipient
+65-manual-transfer-details.sql           ← account / bank / recipient_name для перевода
+66-place-order-decouple-client-messengers.sql
+                                         ← orders.channel + none; place_order без
+                                           гейта telegram_enabled/max_enabled
 ```
 
 ## Порядок запуска
@@ -63,8 +67,9 @@
 | 6 | `50` → `51` → `52` | Если нет заявок / подписок / bucket activation-media. |
 | 7 | `55-guest-order-idempotency.sql` | Перед публикацией серверных гостевых заказов (идемпотентность + rate limit; revoke anon на `place_order`). |
 | 8 | `56-service-role-guest-order-select.sql` | Если API заказов даёт 503 / 42501 permission denied на `businesses` для service_role. |
-| 9 | `60` → `61` → `62` → `63` → `64` | Платежи: settings → order_payments → providers → Robokassa InvId → guest payment_method + cashier RPC. Только по порядку; не включать `online_enabled` этим SQL. |
-| 10 | Повтор `00-preflight.sql` | Контроль: критичных MISSING не должно остаться. |
+| 9 | `60` → `61` → `62` → `63` → `64` → `65` | Платежи: settings → order_payments → providers → Robokassa InvId → guest payment_method + cashier RPC → реквизиты перевода. Только по порядку; не включать `online_enabled` этим SQL. |
+| 10 | `66-place-order-decouple-client-messengers.sql` | После 55/64: заказ без зависимости от клиентских telegram/max; channel=`none` допустим. Не трогает 65. |
+| 11 | Повтор `00-preflight.sql` | Контроль: критичных MISSING не должно остаться. |
 
 ## Что сознательно НЕ входит в этот контур
 

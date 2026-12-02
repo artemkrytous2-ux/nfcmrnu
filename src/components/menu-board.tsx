@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { DishPhoto } from "@/components/dish-photo";
 import { AddDishButton, OrderCart } from "@/components/order-cart";
-import { formatPrice, type MenuState } from "@/lib/menu";
+import { formatPrice, type Dish, type MenuState } from "@/lib/menu";
 import { venuePhoneHref } from "@/lib/order";
 import { menuPhotoUrl } from "@/lib/photos";
 import { useCart } from "@/lib/use-cart";
@@ -19,6 +19,8 @@ export function MenuBoard({
 }) {
   const cart = useCart(cartScope);
   const [categoryId, setCategoryId] = useState("");
+  /** Categories the guest already opened — stay mounted (hidden) so photos are not remounted. */
+  const [visitedCategoryIds, setVisitedCategoryIds] = useState<string[]>([]);
 
   const visibleDishes = useMemo(
     () => menu?.dishes.filter((dish) => dish.visible) ?? [],
@@ -32,14 +34,33 @@ export function MenuBoard({
     );
   }, [menu, visibleDishes]);
 
-  useEffect(() => {
-    if (categories.length === 0) return;
-    if (!categories.some((category) => category.id === categoryId)) {
-      setCategoryId(categories[0].id);
+  const dishesByCategory = useMemo(() => {
+    const map = new Map<string, Dish[]>();
+    for (const category of categories) {
+      map.set(
+        category.id,
+        visibleDishes.filter((dish) => dish.categoryId === category.id),
+      );
     }
-  }, [categories, categoryId]);
+    return map;
+  }, [categories, visibleDishes]);
 
-  const dishes = visibleDishes.filter((dish) => dish.categoryId === categoryId);
+  const resolvedCategoryId = categories.some((category) => category.id === categoryId)
+    ? categoryId
+    : (categories[0]?.id ?? "");
+
+  /** Active category is always treated as visited so its cards mount once and stay mounted. */
+  const mountedCategoryIds = useMemo(() => {
+    const ids = new Set(visitedCategoryIds);
+    if (resolvedCategoryId) ids.add(resolvedCategoryId);
+    return ids;
+  }, [visitedCategoryIds, resolvedCategoryId]);
+
+  const selectCategory = (id: string) => {
+    setCategoryId(id);
+    setVisitedCategoryIds((current) => (current.includes(id) ? current : [...current, id]));
+  };
+
   const ordersEnabled = menu?.venue.orderEnabled !== false;
   const callHref =
     menu?.venue.callButtonEnabled === true ? venuePhoneHref(menu.venue.orderPhone) : "";
@@ -103,21 +124,24 @@ export function MenuBoard({
 
       <section id="menu" className="scroll-mt-4 mt-10">
         <h2 className="text-[26px] leading-none font-extrabold tracking-[-0.03em] uppercase">Меню</h2>
-        <div className="mt-4 flex gap-2 overflow-x-auto pb-1">
-          {categories.map((category) => (
-            <button
-              key={category.id}
-              type="button"
-              onClick={() => setCategoryId(category.id)}
-              className={`h-10 shrink-0 rounded-full px-4 text-sm font-medium ${
-                category.id === categoryId
-                  ? "bg-accent menu-on-accent"
-                  : "menu-chip text-foreground"
-              }`}
-            >
-              {category.name}
-            </button>
-          ))}
+        <div className="mt-4 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Категории меню">
+          {categories.map((category) => {
+            const selected = category.id === resolvedCategoryId;
+            return (
+              <button
+                key={category.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => selectCategory(category.id)}
+                className={`h-10 shrink-0 rounded-full px-4 text-sm font-medium ${
+                  selected ? "bg-accent menu-on-accent" : "menu-chip text-foreground"
+                }`}
+              >
+                {category.name}
+              </button>
+            );
+          })}
         </div>
 
         {!ready ? (
@@ -126,7 +150,7 @@ export function MenuBoard({
               <div key={index} className="h-56 animate-pulse rounded-[22px] bg-card" />
             ))}
           </div>
-        ) : dishes.length === 0 ? (
+        ) : categories.length === 0 ? (
           <div className="mt-4 rounded-[22px] bg-card px-5 py-10 text-center">
             <p className="text-lg font-semibold">Меню пока пустое</p>
             <p className="mt-2 text-sm leading-6 text-muted">
@@ -134,37 +158,70 @@ export function MenuBoard({
             </p>
           </div>
         ) : (
-          <ul className="mt-4 grid grid-cols-2 gap-3">
-            {dishes.map((dish) => (
-              <li key={dish.id} className="flex flex-col rounded-[22px] bg-card p-2">
-                <DishPhoto
-                  src={menuPhotoUrl(dish.image)}
-                  alt={dish.name}
-                  className="aspect-[1.05/1] rounded-[16px]"
-                  sizes="(max-width: 440px) 50vw, 210px"
-                />
-                <div className="flex flex-1 flex-col px-1.5 pt-3 pb-1.5">
-                  <h3 className="text-[13px] leading-[1.15] font-extrabold tracking-[0.01em] uppercase">
-                    {dish.name}
-                  </h3>
-                  {dish.description ? (
-                    <p className="mt-1.5 line-clamp-3 text-[12px] leading-4 text-muted">{dish.description}</p>
-                  ) : null}
-                  <div className="mt-auto flex items-center justify-between gap-2 pt-3">
-                    <p className="text-[15px] font-semibold">{formatPrice(dish.price)}</p>
-                    {ordersEnabled ? (
-                      <AddDishButton
-                        quantity={cart.quantities[dish.id] ?? 0}
-                        onAdd={() => cart.add(dish.id)}
-                        onChange={(quantity) => cart.setQuantity(dish.id, quantity)}
-                        appearance="plus"
-                      />
-                    ) : null}
+          <div className="mt-4">
+            {categories.map((category) => {
+              if (!mountedCategoryIds.has(category.id)) return null;
+              const categoryDishes = dishesByCategory.get(category.id) ?? [];
+              const isActive = category.id === resolvedCategoryId;
+              if (categoryDishes.length === 0) {
+                return (
+                  <div
+                    key={category.id}
+                    className="rounded-[22px] bg-card px-5 py-10 text-center"
+                    hidden={!isActive}
+                    aria-hidden={!isActive}
+                    role="tabpanel"
+                  >
+                    <p className="text-lg font-semibold">Меню пока пустое</p>
+                    <p className="mt-2 text-sm leading-6 text-muted">
+                      В этой категории нет блюд для гостей. Их можно включить в кабинете.
+                    </p>
                   </div>
-                </div>
-              </li>
-            ))}
-          </ul>
+                );
+              }
+              return (
+                <ul
+                  key={category.id}
+                  className="grid grid-cols-2 gap-3"
+                  hidden={!isActive}
+                  aria-hidden={!isActive}
+                  role="tabpanel"
+                >
+                  {categoryDishes.map((dish) => (
+                    <li key={dish.id} className="flex flex-col rounded-[22px] bg-card p-2">
+                      <DishPhoto
+                        src={menuPhotoUrl(dish.image)}
+                        alt={dish.name}
+                        className="aspect-[1.05/1] rounded-[16px]"
+                        sizes="(max-width: 440px) 50vw, 210px"
+                      />
+                      <div className="flex flex-1 flex-col px-1.5 pt-3 pb-1.5">
+                        <h3 className="text-[13px] leading-[1.15] font-extrabold tracking-[0.01em] uppercase">
+                          {dish.name}
+                        </h3>
+                        {dish.description ? (
+                          <p className="mt-1.5 line-clamp-3 text-[12px] leading-4 text-muted">
+                            {dish.description}
+                          </p>
+                        ) : null}
+                        <div className="mt-auto flex items-center justify-between gap-2 pt-3">
+                          <p className="text-[15px] font-semibold">{formatPrice(dish.price)}</p>
+                          {ordersEnabled ? (
+                            <AddDishButton
+                              quantity={cart.quantities[dish.id] ?? 0}
+                              onAdd={() => cart.add(dish.id)}
+                              onChange={(quantity) => cart.setQuantity(dish.id, quantity)}
+                              appearance="plus"
+                            />
+                          ) : null}
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              );
+            })}
+          </div>
         )}
       </section>
 

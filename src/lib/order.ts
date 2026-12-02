@@ -9,7 +9,14 @@ export type CartLine = {
 
 export type Pickup = "now" | "soon" | "time";
 
+/** Клиентский мессенджер для связи гостя с кассиром. */
 export type OrderChannel = "telegram" | "max";
+
+/**
+ * Значение orders.channel после миграции 66.
+ * none = клиентские мессенджеры выключены; не влияет на Telegram outbox владельцу.
+ */
+export type OrderDbChannel = OrderChannel | "none";
 
 export type OrderDraft = {
   venueName: string;
@@ -20,7 +27,8 @@ export type OrderDraft = {
   name: string;
   phone: string;
   comment: string;
-  channel: OrderChannel;
+  /** Клиентский мессенджер; none/undefined — строку про кассира в мессенджере не добавляем. */
+  channel?: OrderChannel | "none" | "";
   destinationPhone: string;
   orderCode?: string;
   paymentMethodLabel?: string;
@@ -115,7 +123,11 @@ export function buildOrderMessage(order: OrderDraft) {
     `Имя: ${order.name.trim()}`,
     `Телефон: ${order.phone.trim()}`,
     `Комментарий: ${comment}`,
-    `Куда отправить: личные сообщения ${order.destinationPhone}, ${channelLabel[order.channel]}`,
+    ...(order.channel === "telegram" || order.channel === "max"
+      ? [`Кассир: ${order.destinationPhone}, ${channelLabel[order.channel]}`]
+      : order.destinationPhone.trim()
+        ? [`Телефон кассира: ${order.destinationPhone}`]
+        : []),
   ].join("\n");
 }
 
@@ -137,6 +149,109 @@ export function messengerLink(channel: OrderChannel, phone: string, message: str
     return `https://t.me/+${digits}?text=${text}`;
   }
   return `https://max.ru/:share?text=${text}`;
+}
+
+/**
+ * Клиентская связь с кассиром (telegram_enabled / max_enabled / order_enabled).
+ * Только кнопки «написать в Telegram/MAX» у гостя — НЕ каналы уведомлений владельцу.
+ */
+export type OwnerClientContactChannels = {
+  telegram: boolean;
+  max: boolean;
+};
+
+export function resolveOwnerClientContactChannels(
+  channels: OrderChannels,
+  orderEnabled: boolean = true,
+): OwnerClientContactChannels {
+  if (orderEnabled === false) {
+    return { telegram: false, max: false };
+  }
+  return {
+    telegram: channels.telegram === true,
+    max: channels.max === true,
+  };
+}
+
+export function ownerClientContactChannelsList(
+  contact: OwnerClientContactChannels,
+): OrderChannel[] {
+  const list: OrderChannel[] = [];
+  if (contact.telegram) list.push("telegram");
+  if (contact.max) list.push("max");
+  return list;
+}
+
+/**
+ * Канал для кнопки «Связаться с кассиром» у гостя.
+ * Не зависит от способа оплаты и от подключённых ботов уведомлений.
+ * Если включены оба клиентских канала — приоритет Telegram.
+ */
+export function resolveOwnerCashierContactChannel(
+  channels: OrderChannels,
+  orderEnabled: boolean = true,
+): OrderChannel | null {
+  const list = ownerClientContactChannelsList(
+    resolveOwnerClientContactChannels(channels, orderEnabled),
+  );
+  return list[0] ?? null;
+}
+
+/**
+ * Значение для колонки orders.channel (после 66: telegram|max|none).
+ * Отражает только клиентскую связь, не outbox-уведомления владельцу.
+ */
+export function primaryOrderChannelForDb(
+  contact: OwnerClientContactChannels,
+): OrderDbChannel {
+  if (contact.telegram) return "telegram";
+  if (contact.max) return "max";
+  return "none";
+}
+
+/** @deprecated */
+export type OwnerNotificationChannels = OwnerClientContactChannels;
+
+/** @deprecated используйте resolveOwnerClientContactChannels */
+export function resolveOwnerNotificationChannels(
+  channels: OrderChannels,
+  orderEnabled: boolean = true,
+): OwnerClientContactChannels {
+  return resolveOwnerClientContactChannels(channels, orderEnabled);
+}
+
+/** @deprecated */
+export function ownerNotificationChannelsList(
+  contact: OwnerClientContactChannels,
+): OrderChannel[] {
+  return ownerClientContactChannelsList(contact);
+}
+
+/** @deprecated */
+export function resolveOwnerOrderChannel(
+  channels: OrderChannels,
+  orderEnabled: boolean = true,
+): OrderDbChannel {
+  return primaryOrderChannelForDb(resolveOwnerClientContactChannels(channels, orderEnabled));
+}
+
+/**
+ * Рабочая ссылка на кассира через существующие messenger URL.
+ * Без фиктивных контактов: Telegram требует корректный телефон заведения.
+ */
+export function cashierContactHref(
+  channel: OrderChannel,
+  orderPhone: string,
+  message: string,
+): string | null {
+  const digits = phoneDigits(orderPhone);
+  if (channel === "telegram") {
+    if (digits.length < 11) return null;
+    return messengerLink("telegram", orderPhone, message);
+  }
+  // MAX: используем только уже существующий share-URL из messengerLink.
+  const text = message.trim() || "Здравствуйте!";
+  return messengerLink("max", orderPhone, text);
 }
 
 export function venueContacts(venue: Venue) {

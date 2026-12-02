@@ -19,11 +19,14 @@ type PendingLink = {
 const COLLAPSE_KEY = "nfcmenu.owner.telegram.collapsed";
 
 function readCollapsedPreference() {
-  if (typeof window === "undefined") return false;
+  // Первая загрузка / SSR: свёрнуто. Явное «0» в localStorage — раскрыто.
+  if (typeof window === "undefined") return true;
   try {
-    return window.localStorage.getItem(COLLAPSE_KEY) === "1";
+    const raw = window.localStorage.getItem(COLLAPSE_KEY);
+    if (raw === null) return true;
+    return raw === "1";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -35,23 +38,25 @@ function writeCollapsedPreference(collapsed: boolean) {
   }
 }
 
-export function OwnerTelegramNotifications() {
+export function OwnerTelegramNotifications({
+  startExpanded = false,
+}: {
+  /** When true, open immediately (lazy mount after user click / restored preference). */
+  startExpanded?: boolean;
+} = {}) {
   const [recipients, setRecipients] = useState<TelegramRecipient[] | null>(null);
   const [pendingLink, setPendingLink] = useState<PendingLink | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [creating, setCreating] = useState(false);
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [collapsed, setCollapsed] = useState(() =>
+    startExpanded ? false : readCollapsedPreference(),
+  );
+  const ready = true;
   const [nowMs, setNowMs] = useState(() => Date.now());
   const pollRef = useRef<number | null>(null);
   const recipientCountAtLinkRef = useRef(0);
-
-  useEffect(() => {
-    setCollapsed(readCollapsedPreference());
-    setReady(true);
-  }, []);
 
   const loadRecipients = useCallback(async () => {
     const result = await ownerAuthorized("/api/owner/telegram/recipients");
@@ -67,9 +72,14 @@ export function OwnerTelegramNotifications() {
     return true;
   }, []);
 
+  // Load recipients only after the section is expanded (or restored open).
   useEffect(() => {
-    void loadRecipients();
-  }, [loadRecipients]);
+    if (collapsed) return;
+    const timer = window.setTimeout(() => {
+      void loadRecipients();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [collapsed, loadRecipients]);
 
   useEffect(() => {
     if (!pendingLink) return;
@@ -85,10 +95,12 @@ export function OwnerTelegramNotifications() {
 
     const expiresAtMs = Date.parse(pendingLink.expiresAt);
     if (Number.isFinite(expiresAtMs) && expiresAtMs <= Date.now()) {
-      setPendingLink(null);
-      setNotice("Срок ссылки истёк. Создайте новую.");
-      stopPolling(pollRef);
-      return;
+      const timer = window.setTimeout(() => {
+        setPendingLink(null);
+        setNotice("Срок ссылки истёк. Создайте новую.");
+        stopPolling(pollRef);
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
 
     stopPolling(pollRef);
@@ -112,12 +124,13 @@ export function OwnerTelegramNotifications() {
   }, [pendingLink]);
 
   useEffect(() => {
+    if (collapsed) return;
     const onVisible = () => {
       if (document.visibilityState === "visible") void loadRecipients();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [loadRecipients]);
+  }, [collapsed, loadRecipients]);
 
   const toggleCollapsed = () => {
     setCollapsed((current) => {
@@ -192,10 +205,12 @@ export function OwnerTelegramNotifications() {
     : 0;
 
   useEffect(() => {
-    if (pendingLink && remainingSeconds <= 0) {
+    if (!(pendingLink && remainingSeconds <= 0)) return;
+    const timer = window.setTimeout(() => {
       setPendingLink(null);
       setNotice("Срок ссылки истёк. Создайте новую.");
-    }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [pendingLink, remainingSeconds]);
 
   return (
@@ -203,7 +218,7 @@ export function OwnerTelegramNotifications() {
       <button
         type="button"
         onClick={toggleCollapsed}
-        aria-expanded={ready ? !collapsed : true}
+        aria-expanded={ready ? !collapsed : false}
         aria-controls="owner-telegram-panel"
         className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
       >
@@ -211,7 +226,8 @@ export function OwnerTelegramNotifications() {
           <span className="block text-sm font-medium">Уведомления в Telegram</span>
           {!collapsed ? (
             <span className="mt-1 block text-sm text-muted">
-              Подключение чата для уведомлений о новых заказах. Не влияет на переключатель «Принимать заказы в Telegram».
+              Подключение бота, чтобы вы получали уведомления о новых заказах. Не связано с кнопками
+              «Связаться с кассиром» у гостя (они в «Способах оплаты»).
             </span>
           ) : null}
         </span>

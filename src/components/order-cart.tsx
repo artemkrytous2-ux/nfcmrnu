@@ -1,13 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Minus, Plus } from "lucide-react";
 import { formatPrice, type Dish, type Venue } from "@/lib/menu";
-import { TurnstileWidget, resetTurnstile } from "@/components/turnstile-widget";
+import {
+  TurnstileWidget,
+  resetTurnstile,
+  type TurnstileWidgetStatus,
+} from "@/components/turnstile-widget";
 import {
   availableChannels,
   buildOrderMessage,
-  messengerLink,
+  cashierContactHref,
   cartCount,
   cartTotal,
   channelLabel,
@@ -15,6 +19,7 @@ import {
   lineTotal,
   newGuestOrderIdempotencyKey,
   phoneDigits,
+  resolveOwnerCashierContactChannel,
   venueContacts,
   type CartLine,
   type OrderChannel,
@@ -25,6 +30,7 @@ import {
   guestPaymentMethodLabel,
   type GuestPaymentMethod,
   type GuestPaymentOptions,
+  type PublicTransferDetails,
 } from "@/lib/guest-payment-options";
 import {
   clearGuestOrderSession,
@@ -49,9 +55,14 @@ type PlacedOrderInfo = {
   idempotencyKey: string;
   orderCode: string;
   message: string;
-  channel: OrderChannel;
+  /** Метка orders.channel; для UI связи с кассиром смотри contactChannel. */
+  channel: OrderChannel | "none" | "";
   orderPhone: string;
   status: GuestOrderStatus;
+  paymentMethod: GuestPaymentMethod | "";
+  paymentStatus: string | null;
+  transfer: PublicTransferDetails | null;
+  contactChannel: OrderChannel | null;
 };
 
 export function OrderCart({
@@ -76,26 +87,105 @@ export function OrderCart({
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [comment, setComment] = useState("");
-  const [channel, setChannel] = useState<OrderChannel | "">("");
-  const [paymentMethod, setPaymentMethod] = useState<GuestPaymentMethod | "">("");
-  const [paymentOptions, setPaymentOptions] = useState<GuestPaymentOptions>(() => ({
-    onPickupEnabled: venue.paymentOnPickupEnabled !== false,
-    manualTransferEnabled: venue.paymentManualTransferEnabled === true,
-  }));
+  const [paymentMethodChoice, setPaymentMethodChoice] = useState<GuestPaymentMethod | "">("");
+  const venuePaymentSeed = useMemo<GuestPaymentOptions>(
+    () => ({
+      onPickupEnabled: venue.paymentOnPickupEnabled !== false,
+      manualTransferEnabled: venue.paymentManualTransferEnabled === true,
+    }),
+    [venue.paymentOnPickupEnabled, venue.paymentManualTransferEnabled],
+  );
+  const [paymentOptions, setPaymentOptions] = useState<GuestPaymentOptions>(venuePaymentSeed);
+  const [paymentOptionsSeed, setPaymentOptionsSeed] = useState(venuePaymentSeed);
+  const [publicTransfer, setPublicTransfer] = useState<PublicTransferDetails | null>(null);
+  const [transferLoadState, setTransferLoadState] = useState<"idle" | "loading" | "ready" | "error">(
+    "idle",
+  );
+  /** Bumps to re-fetch transfer details after an error (no stale cache). */
+  const [transferFetchKey, setTransferFetchKey] = useState(0);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  const [placed, setPlaced] = useState<PlacedOrderInfo | null>(() => placedFromSession(slug));
+  const [placed, setPlaced] = useState<PlacedOrderInfo | null>(() =>
+    placedFromSession(slug, venue),
+  );
   const [barHidden, setBarHidden] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
+  /** Mount Turnstile only after the guest moves toward checkout — not on menu open. */
+  const [turnstileArmed, setTurnstileArmed] = useState(false);
+  const [turnstileStatus, setTurnstileStatus] = useState<TurnstileWidgetStatus | "idle">("idle");
+  const [turnstileRetry, setTurnstileRetry] = useState(0);
+  const [copyNotice, setCopyNotice] = useState("");
   const idempotencyKeyRef = useRef<string | null>(null);
   const statusInFlightRef = useRef(false);
   const placedRef = useRef<PlacedOrderInfo | null>(null);
+  const turnstileTokenRef = useRef("");
+  const turnstileArmedRef = useRef(false);
+  const turnstileStatusRef = useRef<TurnstileWidgetStatus | "idle">("idle");
+  const turnstileWaitersRef = useRef<Array<(token: string) => void>>([]);
 
-  const channels = availableChannels(venue.channels, venue.orderEnabled !== false);
+  const publishTurnstileToken = useCallback((token: string) => {
+    turnstileTokenRef.current = token;
+    setTurnstileToken(token);
+    if (!token) return;
+    const waiters = turnstileWaitersRef.current;
+    turnstileWaitersRef.current = [];
+    for (const resolve of waiters) resolve(token);
+  }, []);
+
+  const setTurnstileWidgetStatus = useCallback((status: TurnstileWidgetStatus | "idle") => {
+    turnstileStatusRef.current = status;
+    setTurnstileStatus(status);
+  }, []);
+
+  const armTurnstile = useCallback(() => {
+    if (!TURNSTILE_SITE_KEY || turnstileArmedRef.current) return;
+    turnstileArmedRef.current = true;
+    setTurnstileArmed(true);
+    if (turnstileStatusRef.current === "idle") {
+      turnstileStatusRef.current = "loading";
+      setTurnstileStatus("loading");
+    }
+  }, []);
+
+  const waitForTurnstileToken = useCallback((timeoutMs: number) => {
+    if (turnstileTokenRef.current.trim()) {
+      return Promise.resolve(turnstileTokenRef.current.trim());
+    }
+    return new Promise<string>((resolve) => {
+      let settled = false;
+      const finish = (token: string) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        turnstileWaitersRef.current = turnstileWaitersRef.current.filter((item) => item !== onToken);
+        resolve(token);
+      };
+      const onToken = (token: string) => finish(token.trim());
+      turnstileWaitersRef.current.push(onToken);
+      const timer = window.setTimeout(() => finish(""), timeoutMs);
+    });
+  }, []);
+
+  if (paymentOptionsSeed !== venuePaymentSeed) {
+    setPaymentOptionsSeed(venuePaymentSeed);
+    setPaymentOptions(venuePaymentSeed);
+  }
+
+  const venueMessengerChannels = availableChannels(venue.channels, venue.orderEnabled !== false);
+  const ownerContactChannel = useMemo(
+    () => resolveOwnerCashierContactChannel(venue.channels, venue.orderEnabled !== false),
+    [venue.channels, venue.orderEnabled],
+  );
   const paymentMethods = useMemo(
     () => enabledGuestPaymentMethods(paymentOptions),
-    [paymentOptions.onPickupEnabled, paymentOptions.manualTransferEnabled],
+    [paymentOptions],
   );
+  const paymentMethod: GuestPaymentMethod | "" =
+    paymentMethods.length === 1
+      ? paymentMethods[0]
+      : paymentMethodChoice && paymentMethods.includes(paymentMethodChoice)
+        ? paymentMethodChoice
+        : "";
   const lines = useMemo<CartLine[]>(() => {
     return dishes.flatMap((dish) => {
       const quantity = quantities[dish.id] ?? 0;
@@ -108,12 +198,13 @@ export function OrderCart({
   const total = cartTotal(lines);
 
   useEffect(() => {
-    if (channel && !channels.includes(channel)) setChannel("");
-  }, [channel, channels]);
-
-  useEffect(() => {
     placedRef.current = placed;
   }, [placed]);
+
+  const placedTransfer =
+    placed?.paymentMethod === "manual_transfer"
+      ? placed.transfer ?? publicTransfer
+      : null;
 
   const statusTerminal = placed?.status === "done" || placed?.status === "cancelled";
 
@@ -141,7 +232,13 @@ export function OrderCart({
           },
         );
         const payload = (await response.json().catch(() => null)) as
-          | { ok?: boolean; status?: string }
+          | {
+              ok?: boolean;
+              status?: string;
+              paymentMethod?: string | null;
+              paymentStatus?: string | null;
+              transfer?: PublicTransferDetails | null;
+            }
           | null;
         if (cancelled) return;
         if (!response.ok || !payload || payload.ok !== true || typeof payload.status !== "string") {
@@ -149,7 +246,25 @@ export function OrderCart({
         }
         const next = normalizeGuestOrderStatus(payload.status);
         if (!next) return;
-        setPlaced((prev) => (prev ? { ...prev, status: next } : prev));
+        const nextPaymentMethod =
+          payload.paymentMethod === "on_pickup" || payload.paymentMethod === "manual_transfer"
+            ? payload.paymentMethod
+            : undefined;
+        const nextPaymentStatus =
+          typeof payload.paymentStatus === "string" ? payload.paymentStatus : undefined;
+        const nextTransfer =
+          payload.transfer && typeof payload.transfer === "object" ? payload.transfer : undefined;
+        setPlaced((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: next,
+                ...(nextPaymentMethod !== undefined ? { paymentMethod: nextPaymentMethod } : {}),
+                ...(nextPaymentStatus !== undefined ? { paymentStatus: nextPaymentStatus } : {}),
+                ...(nextTransfer !== undefined ? { transfer: nextTransfer } : {}),
+              }
+            : prev,
+        );
       } catch {
         // Keep last known status; next tick retries.
       } finally {
@@ -171,54 +286,64 @@ export function OrderCart({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- placed object changes every status tick
   }, [slug, placed?.orderId, placed?.idempotencyKey, statusTerminal]);
 
-  useEffect(() => {
-    setPaymentOptions({
-      onPickupEnabled: venue.paymentOnPickupEnabled !== false,
-      manualTransferEnabled: venue.paymentManualTransferEnabled === true,
-    });
-  }, [venue.paymentOnPickupEnabled, venue.paymentManualTransferEnabled]);
+  /**
+   * Flags come from SSR (`venue.payment*`). Fetch `/payment-options` only when transfer
+   * details are actually needed — not on menu open.
+   */
+  const shouldFetchTransferDetails =
+    placed?.paymentMethod === "manual_transfer" ||
+    paymentMethodChoice === "manual_transfer" ||
+    (paymentMethod === "manual_transfer" && turnstileArmed);
 
   useEffect(() => {
+    if (!shouldFetchTransferDetails) return;
+
     let active = true;
     const load = async () => {
+      setPublicTransfer(null);
+      setTransferLoadState("loading");
       try {
         const response = await fetch(`/api/m/${encodeURIComponent(slug)}/payment-options`, {
           method: "GET",
           headers: { Accept: "application/json" },
+          cache: "no-store",
         });
         const payload = (await response.json().catch(() => null)) as {
           ok?: boolean;
           onPickupEnabled?: boolean;
           manualTransferEnabled?: boolean;
+          transfer?: PublicTransferDetails | null;
         } | null;
-        if (!active || !response.ok || !payload?.ok) return;
+        if (!active) return;
+        if (!response.ok || !payload?.ok) {
+          setTransferLoadState("error");
+          return;
+        }
         setPaymentOptions({
           onPickupEnabled: payload.onPickupEnabled !== false,
           manualTransferEnabled: payload.manualTransferEnabled === true,
         });
+        const nextTransfer =
+          payload.manualTransferEnabled === true &&
+          payload.transfer &&
+          typeof payload.transfer === "object"
+            ? payload.transfer
+            : null;
+        setPublicTransfer(nextTransfer);
+        setTransferLoadState("ready");
       } catch {
-        // Оставляем значения из SSR / defaults.
+        if (!active) return;
+        setTransferLoadState("error");
       }
     };
+
     void load();
     return () => {
       active = false;
     };
-  }, [slug]);
+  }, [slug, shouldFetchTransferDetails, transferFetchKey]);
 
-  useEffect(() => {
-    if (paymentMethods.length === 1) {
-      setPaymentMethod(paymentMethods[0]);
-      return;
-    }
-    if (paymentMethods.length === 0) {
-      setPaymentMethod("");
-      return;
-    }
-    if (paymentMethod && !paymentMethods.includes(paymentMethod)) {
-      setPaymentMethod("");
-    }
-  }, [paymentMethods, paymentMethod]);
+  const transferUiState = shouldFetchTransferDetails ? transferLoadState : "idle";
 
   const orderFingerprint = useMemo(
     () =>
@@ -228,11 +353,10 @@ export function OrderCart({
         name: name.trim(),
         phone: phone.trim(),
         comment: comment.trim(),
-        channel,
         paymentMethod,
         quantities,
       }),
-    [pickup, pickupTime, name, phone, comment, channel, paymentMethod, quantities],
+    [pickup, pickupTime, name, phone, comment, paymentMethod, quantities],
   );
   const orderFingerprintRef = useRef(orderFingerprint);
 
@@ -254,22 +378,24 @@ export function OrderCart({
     return () => observer.disconnect();
   }, []);
 
-  const showOrder = () => {
-    document.getElementById("order")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
+  // Arm Turnstile when the guest actually reaches the checkout block with items in the cart.
+  useEffect(() => {
+    if (!TURNSTILE_SITE_KEY || turnstileArmed || count <= 0) return;
+    const target = document.getElementById("order");
+    if (!target) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) armTurnstile();
+      },
+      { threshold: 0.2 },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [turnstileArmed, count, armTurnstile]);
 
-  const openMessenger = (info: { channel: OrderChannel; orderPhone: string; message: string }) => {
-    const link = messengerLink(info.channel, info.orderPhone, info.message);
-    const opened = window.open(link, "_blank", "noopener,noreferrer");
-    if (!opened) {
-      try {
-        window.location.assign(link);
-        return true;
-      } catch {
-        return false;
-      }
-    }
-    return true;
+  const showOrder = () => {
+    armTurnstile();
+    document.getElementById("order")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   const submit = async () => {
@@ -290,10 +416,6 @@ export function OrderCart({
       setError("Укажите время, к которому собрать заказ");
       return;
     }
-    if (!channel) {
-      setError(channels.length === 0 ? "Заведение ещё не подключило отправку заказа" : "Выберите Telegram или MAX");
-      return;
-    }
     if (paymentMethods.length > 0 && !paymentMethod) {
       setError("Выберите способ оплаты");
       return;
@@ -307,6 +429,24 @@ export function OrderCart({
     setPending(true);
 
     try {
+      let tokenForRequest = turnstileTokenRef.current.trim();
+      if (TURNSTILE_SITE_KEY) {
+        armTurnstile();
+        if (!tokenForRequest) {
+          setError("Защита загружается — отправка начнётся сразу после проверки…");
+          tokenForRequest = await waitForTurnstileToken(25_000);
+          if (!tokenForRequest) {
+            setError(
+              turnstileStatusRef.current === "error"
+                ? "Не удалось загрузить защиту. Нажмите «Повторить проверку» и отправьте заказ снова."
+                : "Подтвердите, что вы не робот",
+            );
+            return;
+          }
+          setError("");
+        }
+      }
+
       const response = await fetch(`/api/m/${encodeURIComponent(slug)}/orders`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -317,11 +457,10 @@ export function OrderCart({
           customerName: name,
           customerPhone: phone,
           comment,
-          channel,
           paymentMethod: paymentMethods.length > 0 ? paymentMethod : null,
           items: lines.map((line) => ({ productId: line.id, quantity: line.quantity })),
           // Для replay сервер сам пропустит CAPTCHA; токен нужен только новому create.
-          turnstileToken,
+          turnstileToken: tokenForRequest,
         }),
       });
 
@@ -341,21 +480,21 @@ export function OrderCart({
 
       if (response.status === 409) {
         idempotencyKeyRef.current = null;
-        setTurnstileToken("");
+        publishTurnstileToken("");
         resetTurnstile();
         setError(payload?.message?.trim() || "Измените заказ и отправьте снова.");
         return;
       }
 
       if (response.status === 429) {
-        setTurnstileToken("");
+        publishTurnstileToken("");
         resetTurnstile();
         setError(payload?.message?.trim() || "Слишком много запросов. Подождите минуту.");
         return;
       }
 
       if (response.status === 403) {
-        setTurnstileToken("");
+        publishTurnstileToken("");
         resetTurnstile();
         setError(payload?.message?.trim() || "Подтвердите, что вы не робот");
         return;
@@ -372,13 +511,18 @@ export function OrderCart({
         typeof payload.total !== "number"
       ) {
         // Сетевой повтор с тем же ключом безопасен; CAPTCHA на replay не нужна.
-        setTurnstileToken("");
+        publishTurnstileToken("");
         resetTurnstile();
         setError(payload?.message?.trim() || "Не удалось сохранить заказ. Попробуйте ещё раз.");
         return;
       }
 
-      const serverChannel = payload.channel === "max" || payload.channel === "telegram" ? payload.channel : channel;
+      const serverChannel: OrderChannel | "none" | "" =
+        payload.channel === "max" || payload.channel === "telegram"
+          ? payload.channel
+          : payload.channel === "none"
+            ? "none"
+            : ownerContactChannel ?? "";
       const serverLines: CartLine[] = Array.isArray(payload.items)
         ? payload.items.map((item, index) => ({
             id: `server-${index}`,
@@ -407,15 +551,20 @@ export function OrderCart({
       });
 
       const orderId = payload.orderId.trim().toLowerCase();
+      const placedPaymentMethod: GuestPaymentMethod | "" =
+        paymentMethod && paymentMethods.includes(paymentMethod) ? paymentMethod : "";
+      const contactChannel = ownerContactChannel;
       saveGuestOrderSession({
         slug,
         orderId,
         idempotencyKey: usedIdempotencyKey,
         orderCode: payload.orderCode,
+        paymentMethod: placedPaymentMethod,
+        contactChannel: contactChannel ?? "",
       });
 
       // Мессенджер не открываем автоматически — клиент остаётся на странице меню.
-      // Открыть Telegram/MAX можно вручную кнопкой ниже.
+      // Связь с кассиром — отдельной кнопкой по каналу владельца.
       setPlaced({
         orderId,
         idempotencyKey: usedIdempotencyKey,
@@ -424,8 +573,16 @@ export function OrderCart({
         channel: serverChannel,
         orderPhone: payload.orderPhone?.trim() || venue.orderPhone,
         status: "new",
+        paymentMethod: placedPaymentMethod,
+        paymentStatus: placedPaymentMethod ? "pending" : null,
+        transfer:
+          placedPaymentMethod === "manual_transfer"
+            ? publicTransfer
+            : null,
+        contactChannel,
       });
-      setTurnstileToken("");
+      setCopyNotice("");
+      publishTurnstileToken("");
       onClear();
     } catch {
       setError("Нет связи с сервером. Проверьте интернет и нажмите ещё раз — заказ не продублируется.");
@@ -436,7 +593,11 @@ export function OrderCart({
 
   return (
     <>
-      <section id="order" className="mt-8 scroll-mt-4 rounded-[22px] bg-card p-4">
+      <section
+        id="order"
+        className="mt-8 scroll-mt-4 rounded-[22px] bg-card p-4"
+        onFocusCapture={armTurnstile}
+      >
         <h2 className="text-[17px] font-medium">Ваш заказ</h2>
 
         {lines.length === 0 ? (
@@ -523,26 +684,6 @@ export function OrderCart({
           />
         </label>
 
-        <div className="mt-5">
-          <p className="text-sm">Куда отправить заказ</p>
-          <p className="mt-2 text-sm leading-6 text-muted">
-            Личное сообщение в выбранный мессенджер, на номер заведения.
-          </p>
-          {channels.length === 0 ? (
-            <p className="mt-2 text-sm leading-6 text-muted">
-              Заведение пока не включило Telegram или MAX.
-            </p>
-          ) : (
-            <div className="mt-3 flex flex-wrap gap-2">
-              {channels.map((item) => (
-                <button key={item} type="button" onClick={() => setChannel(item)} className={pill(channel === item)}>
-                  {channelLabel[item]}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
         {paymentMethods.length > 0 ? (
           <div className="mt-5">
             <p className="text-sm">Способ оплаты</p>
@@ -551,7 +692,7 @@ export function OrderCart({
                 <button
                   key={method}
                   type="button"
-                  onClick={() => setPaymentMethod(method)}
+                  onClick={() => setPaymentMethodChoice(method)}
                   className={pill(paymentMethod === method)}
                 >
                   {guestPaymentMethodLabel[method]}
@@ -562,7 +703,37 @@ export function OrderCart({
         ) : null}
 
         {TURNSTILE_SITE_KEY ? (
-          <TurnstileWidget siteKey={TURNSTILE_SITE_KEY} onToken={setTurnstileToken} />
+          turnstileArmed ? (
+            <div>
+              <TurnstileWidget
+                key={turnstileRetry}
+                siteKey={TURNSTILE_SITE_KEY}
+                onToken={publishTurnstileToken}
+                onStatus={setTurnstileWidgetStatus}
+              />
+              {turnstileStatus === "loading" || (turnstileStatus === "ready" && !turnstileToken) ? (
+                <p className="mt-2 text-sm leading-6 text-muted">Загружаем защиту от роботов…</p>
+              ) : null}
+              {turnstileStatus === "error" ? (
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <p className="text-sm leading-6 text-muted">
+                    Не удалось загрузить защиту. Проверьте интернет и попробуйте снова.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      publishTurnstileToken("");
+                      setTurnstileWidgetStatus("loading");
+                      setTurnstileRetry((current) => current + 1);
+                    }}
+                    className="h-10 rounded-full border border-line px-4 text-sm"
+                  >
+                    Повторить проверку
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null
         ) : (
           <p className="mt-4 text-sm leading-6 text-muted">
             Защита оформления заказа ещё не настроена. Заказ временно может быть недоступен.
@@ -591,37 +762,53 @@ export function OrderCart({
           <div className="mt-5 rounded-2xl border border-line bg-background p-4">
             <p className="text-sm text-accent">Заказ № {placed.orderCode}</p>
             <GuestOrderStatusVisual status={placed.status} />
+            <GuestPaymentStatusBlock
+              paymentMethod={placed.paymentMethod}
+              paymentStatus={placed.paymentStatus}
+              transfer={placedTransfer}
+              transferLoadState={
+                placed.paymentMethod === "manual_transfer" ? transferUiState : "idle"
+              }
+              onRetryTransfer={() => setTransferFetchKey((current) => current + 1)}
+              onCopyAccount={(account) => {
+                void navigator.clipboard.writeText(account).then(
+                  () => setCopyNotice("Номер скопирован"),
+                  () => setCopyNotice("Не удалось скопировать"),
+                );
+              }}
+              copyNotice={copyNotice}
+            />
+            <CashierContactBlock
+              contactChannel={placed.contactChannel ?? ownerContactChannel}
+              orderPhone={placed.orderPhone || venue.orderPhone}
+              orderCode={placed.orderCode}
+              onOpen={(href) => {
+                const opened = window.open(href, "_blank", "noopener,noreferrer");
+                if (!opened) {
+                  try {
+                    window.location.assign(href);
+                  } catch {
+                    // ignore
+                  }
+                }
+              }}
+            />
             <p className="mt-4 text-sm leading-6 text-muted">
               {placed.message
-                ? `Заказ уже в системе заведения. При желании откройте ${channelLabel[placed.channel]} вручную или скопируйте текст ниже.`
+                ? "Заказ уже в системе заведения. При желании скопируйте текст ниже."
                 : "Заказ уже в системе заведения."}
             </p>
             {placed.message ? (
               <pre className="mt-4 whitespace-pre-wrap font-sans text-sm leading-6">{placed.message}</pre>
             ) : null}
-            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               {placed.message ? (
                 <button
                   type="button"
                   onClick={() => void navigator.clipboard.writeText(placed.message)}
                   className="h-11 rounded-full border border-line px-4 text-sm"
                 >
-                  Скопировать
-                </button>
-              ) : null}
-              {placed.message ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    openMessenger({
-                      channel: placed.channel,
-                      orderPhone: placed.orderPhone || venue.orderPhone,
-                      message: placed.message,
-                    })
-                  }
-                  className="h-11 rounded-full border border-line px-4 text-sm"
-                >
-                  Открыть {channelLabel[placed.channel]}
+                  Скопировать текст заказа
                 </button>
               ) : null}
               <button
@@ -632,7 +819,8 @@ export function OrderCart({
                   setPlaced(null);
                   setComment("");
                   setError("");
-                  setTurnstileToken("");
+                  setCopyNotice("");
+                  publishTurnstileToken("");
                   resetTurnstile();
                 }}
                 className="h-11 rounded-full border border-line px-4 text-sm"
@@ -645,8 +833,8 @@ export function OrderCart({
 
         <p className="mt-5 text-xs leading-5 text-muted">
           Адрес: {venueContacts(venue)}
-          {channels.includes("telegram") ? " · Telegram" : ""}
-          {channels.includes("max") ? " · MAX" : ""}
+          {venueMessengerChannels.includes("telegram") ? " · Telegram" : ""}
+          {venueMessengerChannels.includes("max") ? " · MAX" : ""}
         </p>
       </section>
 
@@ -695,18 +883,194 @@ export function AddDishButton({
   return <Quantity value={quantity} onChange={onChange} />;
 }
 
-function placedFromSession(slug: string): PlacedOrderInfo | null {
+function placedFromSession(
+  slug: string,
+  venue: Venue,
+): PlacedOrderInfo | null {
   const stored = loadLatestGuestOrderSession(slug);
   if (!stored) return null;
+  const paymentMethod =
+    stored.paymentMethod === "on_pickup" || stored.paymentMethod === "manual_transfer"
+      ? stored.paymentMethod
+      : "";
+  const contactChannel =
+    stored.contactChannel === "telegram" || stored.contactChannel === "max"
+      ? stored.contactChannel
+      : resolveOwnerCashierContactChannel(venue.channels, venue.orderEnabled !== false);
   return {
     orderId: stored.orderId,
     idempotencyKey: stored.idempotencyKey,
     orderCode: stored.orderCode,
     message: "",
-    channel: "telegram",
-    orderPhone: "",
+    channel: contactChannel === "max" ? "max" : "telegram",
+    orderPhone: venue.orderPhone,
     status: "new",
+    paymentMethod,
+    paymentStatus: paymentMethod ? "pending" : null,
+    transfer: null,
+    contactChannel,
   };
+}
+
+function GuestPaymentStatusBlock({
+  paymentMethod,
+  paymentStatus,
+  transfer,
+  transferLoadState = "idle",
+  onRetryTransfer,
+  onCopyAccount,
+  copyNotice,
+}: {
+  paymentMethod: GuestPaymentMethod | "";
+  paymentStatus: string | null;
+  transfer: PublicTransferDetails | null;
+  transferLoadState?: "idle" | "loading" | "ready" | "error";
+  onRetryTransfer?: () => void;
+  onCopyAccount: (account: string) => void;
+  copyNotice: string;
+}) {
+  if (!paymentMethod) return null;
+
+  const paid = (paymentStatus ?? "").trim().toLowerCase() === "paid";
+  const methodLabel = guestPaymentMethodLabel[paymentMethod];
+  const hasTransferBody = Boolean(
+    transfer && (transfer.account || transfer.bank || transfer.recipientName || transfer.instructions),
+  );
+
+  return (
+    <div className="mt-4 rounded-2xl border border-line bg-card/70 p-3 sm:p-4">
+      <p className="text-sm font-medium">Оплата</p>
+      <p className="mt-1 text-sm text-muted">{methodLabel}</p>
+      {paymentMethod === "manual_transfer" ? (
+        <>
+          <p
+            className={`mt-3 inline-flex rounded-full border px-3 py-1.5 text-sm font-semibold ${
+              paid
+                ? "border-[#16a34a]/50 bg-[#16a34a]/15 text-[#86efac]"
+                : "border-[#ef4444]/45 bg-[#ef4444]/12 text-[#fca5a5]"
+            }`}
+            role="status"
+          >
+            {paid ? "Оплачено" : "Не оплачено"}
+          </p>
+          {!paid ? (
+            <p className="mt-3 text-sm leading-6 text-muted">
+              Переведите сумму по реквизитам ниже и дождитесь подтверждения кассира. Копирование номера
+              не означает оплату — её подтверждает только заведение.
+            </p>
+          ) : (
+            <p className="mt-3 text-sm leading-6 text-muted">Кассир подтвердил перевод.</p>
+          )}
+          {hasTransferBody ? (
+            <div className="mt-3 grid gap-2 rounded-2xl border border-line bg-background/60 p-3">
+              {transfer?.account ? (
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-xs text-muted">Номер для перевода</p>
+                    <p className="mt-0.5 break-all text-sm font-medium">{transfer.account}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onCopyAccount(transfer.account)}
+                    className="h-10 shrink-0 rounded-full border border-line px-4 text-sm"
+                  >
+                    Скопировать номер
+                  </button>
+                </div>
+              ) : null}
+              {transfer?.bank ? (
+                <p className="text-sm">
+                  <span className="text-muted">Банк: </span>
+                  {transfer.bank}
+                </p>
+              ) : null}
+              {transfer?.recipientName ? (
+                <p className="text-sm">
+                  <span className="text-muted">Получатель: </span>
+                  {transfer.recipientName}
+                </p>
+              ) : null}
+              {transfer?.instructions ? (
+                <p className="text-sm leading-6 text-muted whitespace-pre-wrap">{transfer.instructions}</p>
+              ) : null}
+              {copyNotice ? (
+                <p className="text-xs text-accent" role="status">
+                  {copyNotice}
+                </p>
+              ) : null}
+            </div>
+          ) : !paid && transferLoadState === "loading" ? (
+            <p className="mt-3 text-sm leading-6 text-muted">Загружаем реквизиты перевода…</p>
+          ) : !paid && transferLoadState === "error" ? (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <p className="text-sm leading-6 text-muted">
+                Не удалось загрузить реквизиты. Проверьте интернет и попробуйте снова.
+              </p>
+              {onRetryTransfer ? (
+                <button
+                  type="button"
+                  onClick={onRetryTransfer}
+                  className="h-10 rounded-full border border-line px-4 text-sm"
+                >
+                  Повторить
+                </button>
+              ) : null}
+            </div>
+          ) : !paid ? (
+            <p className="mt-3 text-sm leading-6 text-muted">
+              Реквизиты перевода скоро появятся или уточните их у кассира.
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <p className="mt-3 text-sm leading-6 text-muted">
+          Оплата при получении. Статус оплаты не меняется автоматически — заказ готовится независимо.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function CashierContactBlock({
+  contactChannel,
+  orderPhone,
+  orderCode,
+  onOpen,
+}: {
+  contactChannel: OrderChannel | null;
+  orderPhone: string;
+  orderCode: string;
+  onOpen: (href: string) => void;
+}) {
+  if (!contactChannel) {
+    return (
+      <p className="mt-4 text-sm leading-6 text-muted">
+        Заведение пока не указало канал связи с кассиром в Telegram или MAX.
+      </p>
+    );
+  }
+
+  const message = `Здравствуйте! Заказ № ${orderCode}`;
+  const href = cashierContactHref(contactChannel, orderPhone, message);
+  if (!href) {
+    return (
+      <p className="mt-4 text-sm leading-6 text-muted">
+        {contactChannel === "telegram"
+          ? "Не удалось открыть Telegram: у заведения не указан корректный номер для связи."
+          : "Не удалось открыть MAX: контакт кассира недоступен."}
+      </p>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(href)}
+      className="menu-on-accent mt-4 flex h-12 w-full items-center justify-center rounded-full bg-accent text-[15px] font-semibold"
+    >
+      Связаться с кассиром в {channelLabel[contactChannel]}
+    </button>
+  );
 }
 
 const STATUS_STEPS = [
@@ -742,8 +1106,9 @@ function guestOrderStatusStepCircleClass(status: GuestOrderStatus, state: "done"
   if (state === "todo") {
     return "border-line bg-background text-muted";
   }
+  // Активный текущий шаг: зелёная обводка, читаемый номер (не заливка).
   if (status === "accepted") {
-    return "border-[#f0a35e]/55 bg-[#f0a35e]/20 text-[#ffc48a]";
+    return "border-2 border-[#22c55e] bg-background text-foreground";
   }
   if (status === "done") {
     return "border-[#16a34a] bg-[#16a34a] text-white shadow-[0_0_0_3px_rgba(34,197,94,0.35)]";
@@ -787,6 +1152,7 @@ function GuestOrderStatusVisual({ status }: { status: GuestOrderStatus }) {
                   ? "active"
                   : "todo";
             const labelClass = completed || active || allComplete ? "text-foreground" : "text-muted";
+            // Линия до текущего шага зелёная; до активного «Готовится» — только до кружка №2.
             const connectorClass = allComplete || index < activeIndex ? "bg-[#22c55e]" : "bg-line";
 
             return (
@@ -794,14 +1160,22 @@ function GuestOrderStatusVisual({ status }: { status: GuestOrderStatus }) {
                 {index < STATUS_STEPS.length - 1 ? (
                   <span
                     aria-hidden="true"
-                    className={`absolute top-[15px] left-[calc(50%+14px)] h-0.5 w-[calc(100%-10px)] max-w-none sm:left-[calc(50%+16px)] sm:w-[calc(100%-6px)] ${connectorClass}`}
+                    className={
+                      // От правого края кружка до левого края следующего (с учётом grid gap).
+                      // size-8 → r=1rem; size-9 → r=1.125rem; gap-1.5 / sm:gap-3.
+                      `pointer-events-none absolute top-4 z-0 h-0.5 left-[calc(50%+1rem)] w-[calc(100%-2rem+0.375rem)] sm:top-[1.125rem] sm:left-[calc(50%+1.125rem)] sm:w-[calc(100%-2.25rem+0.75rem)] ${connectorClass}`
+                    }
                   />
                 ) : null}
                 <span
                   className={`relative z-[1] mx-auto flex size-8 items-center justify-center rounded-full border text-xs font-semibold sm:size-9 ${guestOrderStatusStepCircleClass(status, state)}`}
                   aria-current={active || (allComplete && index === STATUS_STEPS.length - 1) ? "step" : undefined}
                 >
-                  {completed ? <Check className="size-3.5 text-white" strokeWidth={2.75} aria-hidden="true" /> : index + 1}
+                  {completed ? (
+                    <Check className="size-3.5 text-white" strokeWidth={2.75} aria-hidden="true" />
+                  ) : (
+                    index + 1
+                  )}
                 </span>
                 <span
                   className={`mt-2 block break-words text-[11px] leading-4 font-medium hyphens-auto sm:text-xs sm:leading-5 ${labelClass}`}

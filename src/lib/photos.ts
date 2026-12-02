@@ -1,10 +1,13 @@
-"use client";
-
-import { getSupabase } from "@/lib/supabase";
+import { getSupabasePublicUrl, SUPABASE_PROJECT_URL } from "@/lib/supabase-url";
 
 export const MENU_PHOTOS_BUCKET = "menu-photos";
 export const MAX_MENU_PHOTO_BYTES = 5 * 1024 * 1024;
 
+/**
+ * Public URL for a menu-photos object path.
+ * Builds the URL without creating a Supabase JS client (keeps auth SDK out of guest graphs).
+ * Uses NEXT_PUBLIC_SUPABASE_URL when set (production `/sb` proxy or direct project URL).
+ */
 export function menuPhotoUrl(path: string) {
   const value = path.trim();
   if (!value) return "";
@@ -16,9 +19,26 @@ export function menuPhotoUrl(path: string) {
   ) {
     return value;
   }
+  // Already a same-origin Storage proxy path.
+  if (value.startsWith("/sb/storage/v1/object/public/")) {
+    return value;
+  }
 
-  const { data } = getSupabase().storage.from(MENU_PHOTOS_BUCKET).getPublicUrl(value);
-  return data.publicUrl;
+  const encoded = value
+    .replace(/^\/+/, "")
+    .split("/")
+    .filter(Boolean)
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+  if (!encoded) return "";
+
+  return `${menuPhotosPublicBase()}/${encoded}`;
+}
+
+function menuPhotosPublicBase() {
+  const configured = getSupabasePublicUrl().replace(/\/$/, "");
+  const base = configured || SUPABASE_PROJECT_URL;
+  return `${base}/storage/v1/object/public/${MENU_PHOTOS_BUCKET}`;
 }
 
 export type MenuPhotoFolder = "banner" | "products" | "pwa-icon";

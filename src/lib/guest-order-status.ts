@@ -1,6 +1,12 @@
 import { createServiceRoleClient } from "@/lib/supabase-service-role";
 import { PUBLIC_MENU_SLUG_PATTERN } from "@/lib/public-menu";
 import {
+  loadPublicTransferDetailsForBusiness,
+  normalizeGuestPaymentMethod,
+  type GuestPaymentMethod,
+  type PublicTransferDetails,
+} from "@/lib/guest-payment-options";
+import {
   normalizeGuestOrderStatus,
   type GuestOrderStatus,
 } from "@/lib/guest-order-session";
@@ -24,7 +30,13 @@ export type GetGuestOrderStatusInput = {
 };
 
 export type GetGuestOrderStatusResult =
-  | { ok: true; status: GuestOrderStatus }
+  | {
+      ok: true;
+      status: GuestOrderStatus;
+      paymentMethod: GuestPaymentMethod | null;
+      paymentStatus: string | null;
+      transfer: PublicTransferDetails | null;
+    }
   | { ok: false; status: number; message: string };
 
 /**
@@ -112,7 +124,43 @@ export async function getGuestOrderStatus(
     return notFound();
   }
 
-  return { ok: true, status };
+  const payment = await loadLatestPayment(admin, orderId, businessId);
+  const paymentMethod = payment?.method ?? null;
+  const paymentStatus = payment?.status ?? null;
+  const transfer =
+    paymentMethod === "manual_transfer"
+      ? await loadPublicTransferDetailsForBusiness(admin, businessId)
+      : null;
+
+  return {
+    ok: true,
+    status,
+    paymentMethod,
+    paymentStatus,
+    transfer,
+  };
+}
+
+async function loadLatestPayment(
+  admin: NonNullable<ReturnType<typeof createServiceRoleClient>>,
+  orderId: string,
+  businessId: string,
+): Promise<{ method: GuestPaymentMethod; status: string } | null> {
+  const { data, error } = await admin
+    .from("order_payments")
+    .select("method, status")
+    .eq("order_id", orderId)
+    .eq("business_id", businessId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  const method = normalizeGuestPaymentMethod(data.method);
+  if (method !== "on_pickup" && method !== "manual_transfer") return null;
+  const paymentStatus = typeof data.status === "string" ? data.status.trim().toLowerCase() : "";
+  if (!paymentStatus) return null;
+  return { method, status: paymentStatus };
 }
 
 function notFound(): Extract<GetGuestOrderStatusResult, { ok: false }> {

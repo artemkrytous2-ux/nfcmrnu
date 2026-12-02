@@ -9,6 +9,10 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   images: {
+    // Guest dish/banner URLs are content-addressed (unique Storage paths on replace),
+    // so a long optimizer TTL is safe and avoids re-processing on Timeweb.
+    minimumCacheTTL: 31_536_000,
+    formats: ["image/avif", "image/webp"],
     remotePatterns: [
       {
         protocol: "https",

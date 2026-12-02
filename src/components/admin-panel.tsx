@@ -1,10 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronDown, Eye, EyeOff, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { DishPhoto } from "@/components/dish-photo";
-import { OwnerMessages } from "@/components/owner-messages";
-import { OwnerTelegramNotifications } from "@/components/owner-telegram-notifications";
+import {
+  LazyOwnerMarketingSection,
+  LazyOwnerMessages,
+  LazyOwnerTelegramNotifications,
+} from "@/components/owner-admin-lazy";
 import { formatPrice, readImageFile, SUB_DESCRIPTION_MAX, type Dish, type Venue } from "@/lib/menu";
 import { formatPhone } from "@/lib/order";
 import { menuPhotoUrl } from "@/lib/photos";
@@ -15,7 +18,10 @@ import { menuThemeChoices, menuThemeClass, type MenuTheme } from "@/lib/menu-the
 import {
   cashierPhoneError,
   defaultOwnerPaymentSettings,
+  MANUAL_TRANSFER_ACCOUNT_MAX,
+  MANUAL_TRANSFER_BANK_MAX,
   MANUAL_TRANSFER_INSTRUCTIONS_MAX,
+  MANUAL_TRANSFER_RECIPIENT_MAX,
   useOwnerMenu,
   type OwnerPaymentSettings,
   type OwnerSettings,
@@ -180,9 +186,12 @@ function MenuEditor({
   const [categoryNotice, setCategoryNotice] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [dishNotice, setDishNotice] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [settings, setSettings] = useState<OwnerSettings>(emptySettings);
+  const [settingsMenu, setSettingsMenu] = useState<typeof menu>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsMessage, setSettingsMessage] = useState("");
   const [settingsError, setSettingsError] = useState("");
+  const [contactSaveMessage, setContactSaveMessage] = useState("");
+  const [contactSaveError, setContactSaveError] = useState("");
   const [orderPhoneError, setOrderPhoneError] = useState("");
   const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -193,6 +202,8 @@ function MenuEditor({
   const [siteNote, setSiteNote] = useState("");
   const [dishMenuId, setDishMenuId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [menuEditOpen, setMenuEditOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [categoryComposer, setCategoryComposer] = useState(false);
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
 
@@ -202,17 +213,25 @@ function MenuEditor({
     return emptyDraft(menu.categories[0]?.id ?? "");
   }, [draft, menu]);
 
-  useEffect(() => {
-    if (!menu) return;
+  // Keep local settings in sync when the loaded menu identity changes (same as former effect).
+  if (menu && menu !== settingsMenu) {
+    setSettingsMenu(menu);
     setSettings(settingsFromVenue(menu.venue));
-  }, [menu]);
+  }
 
-  const saveVenueSettings = async () => {
+  const saveVenueSettings = async (source: "advanced" | "contact" = "advanced") => {
     setSettingsMessage("");
     setSettingsError("");
+    setContactSaveMessage("");
+    setContactSaveError("");
     const phoneError = cashierPhoneError(settings.orderPhone, copy.cashierPhoneRequired);
     if (phoneError) {
       setOrderPhoneError(phoneError);
+      if (source === "contact") {
+        setContactSaveError(phoneError);
+      } else {
+        setSettingsError(phoneError);
+      }
       return;
     }
 
@@ -221,11 +240,21 @@ function MenuEditor({
     const result = await saveSettings(settings);
     setSavingSettings(false);
     if (!result.ok) {
-      if (result.field === "orderPhone") setOrderPhoneError(result.message);
+      if (result.field === "orderPhone") {
+        setOrderPhoneError(result.message);
+        if (source === "contact") setContactSaveError(result.message);
+        else setSettingsError(result.message);
+        return;
+      }
+      if (source === "contact") setContactSaveError(result.message);
       else setSettingsError(result.message);
       return;
     }
-    setSettingsMessage("Настройки сохранены");
+    if (source === "contact") {
+      setContactSaveMessage("Связь с кассиром сохранена");
+    } else {
+      setSettingsMessage("Настройки сохранены");
+    }
   };
 
   const onBannerFile = async (file: File | undefined) => {
@@ -681,7 +710,136 @@ function MenuEditor({
           ) : null}
         </div>
 
-        <OwnerMessages />
+        <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+          <button
+            type="button"
+            aria-expanded={guideOpen}
+            onClick={() => setGuideOpen((open) => !open)}
+            className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+          >
+            <span className="font-medium">Инструкция</span>
+            <ChevronDown className={`size-5 text-muted transition-transform ${guideOpen ? "rotate-180" : ""}`} />
+          </button>
+          {guideOpen ? (
+            <div className="grid gap-5 border-t border-line px-4 py-5 text-sm leading-6 text-muted">
+              <ul className="grid gap-3">
+                <li>
+                  <span className="font-medium text-foreground">Каталог</span>
+                  {" — "}
+                  добавление и редактирование блюд, цены, фото и управление ассортиментом.
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">Редакция меню</span>
+                  {" — "}
+                  создание и изменение категорий.
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">Способы оплаты</span>
+                  {" — "}
+                  оплата при получении и переводом, реквизиты перевода; также телефон и мессенджеры
+                  для связи гостя с кассиром. Онлайн-оплата пока недоступна.
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">Сообщения</span>
+                  {" — "}
+                  внутренние уведомления NFCMENU (не SMS и не заказы гостей).
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">Уведомления в Telegram</span>
+                  {" — "}
+                  подключение Telegram, чтобы кассир получал новые заказы.
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">Маркетинг</span>
+                  {" — "}
+                  макеты и QR-коды для заказов и отзывов (2ГИС / Яндекс Карты).
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">Расширенные настройки</span>
+                  {" — "}
+                  название, описание, адрес, телефон, часы работы и кнопка «Позвонить».
+                </li>
+                {saveTheme ? (
+                  <li>
+                    <span className="font-medium text-foreground">Оформление сайта</span>
+                    {" — "}
+                    тема страницы и баннер заведения.
+                  </li>
+                ) : null}
+                <li>
+                  <span className="font-medium text-foreground">Моё приложение</span>
+                  {" — "}
+                  название и иконка для установки сайта как приложения.
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">Посмотреть сайт / Скопировать ссылку</span>
+                  {" — "}
+                  открыть публичную страницу или скопировать ссылку для гостей.
+                </li>
+              </ul>
+
+              <div className="rounded-2xl border border-accent/40 bg-accent/10 px-4 py-4">
+                <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">
+                  Маркетинг — один из важнейших этапов
+                </p>
+                <p className="mt-3 text-sm leading-6 text-foreground">
+                  Создать сайт и заполнить меню — только начало. Сами по себе они не гарантируют новых
+                  клиентов: важно регулярно рассказывать о заведении и мотивировать гостей возвращаться.
+                </p>
+                <div className="mt-4 grid gap-4 text-sm leading-6">
+                  <div>
+                    <p className="font-medium text-foreground">1. QR-код для заказов</p>
+                    <p className="mt-1">
+                      Скачайте макет в разделе «Маркетинг» и размещайте его на входе, на столах, возле
+                      кассы, на упаковке и в соцсетях — так гости быстрее откроют меню и оформят заказ.
+                    </p>
+                  </div>
+                  <div>
+                    <p className="font-medium text-foreground">2. QR-код для отзывов — обязательно</p>
+                    <p className="mt-1">
+                      Разместите QR 2ГИС или Яндекс Карт на видном месте и предлагайте довольным гостям
+                      оставить честный отзыв. Отзывы повышают доверие и привлекательность карточки;
+                      рейтинг и отзывы могут влиять на видимость в поиске и картах (без гарантии роста
+                      позиции). Не покупайте отзывы и не просите только положительные.
+                    </p>
+                  </div>
+                  <div>
+                    <p className="font-medium text-foreground">3. Продвигайте установку приложения</p>
+                    <p className="mt-1">
+                      Мотивируйте гостей установить приложение заведения. Рекомендация: скидка 15% на
+                      первый заказ после установки — как ваша акция, не как готовая функция NFCMENU.
+                      Условия и проверку установки вы организуете сами, если автоматизация ещё не
+                      подключена. Это помогает первым заказам, возвратам клиентов и удобным повторным
+                      покупкам.
+                    </p>
+                  </div>
+                </div>
+                <p className="mt-4 text-sm leading-6 text-foreground">
+                  <span className="font-medium">Главное:</span> не останавливайтесь на создании сайта.
+                  Регулярно используйте QR-коды, собирайте честные отзывы и возвращайте клиентов —
+                  так сайт становится дополнительным каналом заказов.
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">
+                  Что сделать перед запуском
+                </p>
+                <ol className="mt-3 list-decimal space-y-2 pl-5">
+                  <li>Заполнить информацию о заведении.</li>
+                  <li>Добавить категории.</li>
+                  <li>Добавить блюда и цены.</li>
+                  <li>Настроить способы оплаты.</li>
+                  <li>Подключить Telegram-уведомления кассиру.</li>
+                  <li>Проверить страницу заведения и оформить тестовый заказ.</li>
+                  <li>Скачать QR для заказов и отзывов и разместить их у себя.</li>
+                </ol>
+              </div>
+            </div>
+          ) : null}
+        </section>
+
+        <LazyOwnerMessages />
 
         <div className="mt-6 grid grid-cols-2 gap-3">
           <div className="rounded-2xl border border-line bg-card px-4 py-4">
@@ -694,55 +852,12 @@ function MenuEditor({
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-3">
-          <button type="button" onClick={startCreate} className={ownerActionButton}>
+        <div className="mt-3">
+          <button type="button" onClick={startCreate} className={`w-full ${ownerActionButton}`}>
             {copy.addDish}
-          </button>
-          <button
-            type="button"
-            aria-expanded={categoryComposer}
-            onClick={openCategoryComposer}
-            className={ownerActionButton}
-          >
-            {copy.addCategory}
           </button>
         </div>
 
-        {categoryComposer ? (
-          <div className="mt-3 grid gap-2">
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                value={categoryName}
-                onChange={(event) => setCategoryName(event.target.value)}
-                className={fieldClass}
-                placeholder={copy.newCategoryPlaceholder}
-                autoFocus
-              />
-              <button
-                type="button"
-                onClick={() => void addCategory()}
-                className="h-12 shrink-0 rounded-full bg-accent px-5 text-sm font-medium text-[#062117]"
-              >
-                Добавить
-              </button>
-              <button
-                type="button"
-                onClick={closeCategoryComposer}
-                className="h-12 shrink-0 rounded-full border border-line px-5 text-sm"
-              >
-                Закрыть
-              </button>
-            </div>
-            {categoryNotice ? (
-              <p
-                className={`text-sm ${categoryNotice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
-                role={categoryNotice.tone === "error" ? "alert" : "status"}
-              >
-                {categoryNotice.text}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
         {!draft && !categoryComposer && (error || message) ? (
           <p className={`mt-3 text-sm ${error ? "text-[#e2b2a2]" : "text-accent"}`} role={error ? "alert" : "status"}>
             {error || message}
@@ -870,19 +985,6 @@ function MenuEditor({
               </FilterChip>
             ))}
           </div>
-          <CategoryManager
-            categories={menu.categories}
-            drafts={categoryDrafts}
-            editingId={editingCategoryId}
-            notice={categoryComposer ? null : categoryNotice}
-            onEdit={beginCategoryEdit}
-            onCancel={cancelCategoryEdit}
-            onDraft={(id, value) => setCategoryDrafts((current) => ({ ...current, [id]: value }))}
-            onSave={(id) => void saveCategory(id)}
-            onDelete={(id) => void removeCategory(id)}
-            emptyLabel={copy.noCategories}
-            nameLabel={copy.categoryNameLabel}
-          />
           {dishNotice ? (
             <p
               className={`mt-4 text-sm ${dishNotice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
@@ -972,6 +1074,81 @@ function MenuEditor({
         <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
           <button
             type="button"
+            aria-expanded={menuEditOpen}
+            onClick={() => setMenuEditOpen((open) => !open)}
+            className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+          >
+            <span className="font-medium">Редакция меню</span>
+            <ChevronDown className={`size-5 text-muted transition-transform ${menuEditOpen ? "rotate-180" : ""}`} />
+          </button>
+          {menuEditOpen ? (
+            <div className="grid gap-4 border-t border-line px-4 py-5">
+              <p className="text-sm leading-6 text-muted">
+                Создание, переименование и удаление категорий. Список блюд остаётся в каталоге выше.
+              </p>
+              <button
+                type="button"
+                aria-expanded={categoryComposer}
+                onClick={openCategoryComposer}
+                className={`w-full ${ownerActionButton}`}
+              >
+                {copy.addCategory}
+              </button>
+              {categoryComposer ? (
+                <div className="grid gap-2">
+                  <div className="flex w-full flex-col gap-2 sm:flex-row">
+                    <input
+                      value={categoryName}
+                      onChange={(event) => setCategoryName(event.target.value)}
+                      className={fieldClass}
+                      placeholder={copy.newCategoryPlaceholder}
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void addCategory()}
+                      className="h-12 w-full shrink-0 rounded-full bg-accent px-5 text-sm font-medium text-[#062117] sm:w-auto"
+                    >
+                      Добавить
+                    </button>
+                    <button
+                      type="button"
+                      onClick={closeCategoryComposer}
+                      className="h-12 w-full shrink-0 rounded-full border border-line px-5 text-sm sm:w-auto"
+                    >
+                      Закрыть
+                    </button>
+                  </div>
+                  {categoryNotice ? (
+                    <p
+                      className={`text-sm ${categoryNotice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
+                      role={categoryNotice.tone === "error" ? "alert" : "status"}
+                    >
+                      {categoryNotice.text}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+              <CategoryManager
+                categories={menu.categories}
+                drafts={categoryDrafts}
+                editingId={editingCategoryId}
+                notice={categoryComposer ? null : categoryNotice}
+                onEdit={beginCategoryEdit}
+                onCancel={cancelCategoryEdit}
+                onDraft={(id, value) => setCategoryDrafts((current) => ({ ...current, [id]: value }))}
+                onSave={(id) => void saveCategory(id)}
+                onDelete={(id) => void removeCategory(id)}
+                emptyLabel={copy.noCategories}
+                nameLabel={copy.categoryNameLabel}
+              />
+            </div>
+          ) : null}
+        </section>
+
+        <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+          <button
+            type="button"
             aria-expanded={settingsOpen}
             onClick={() => setSettingsOpen((open) => !open)}
             className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
@@ -1044,71 +1221,6 @@ function MenuEditor({
                       placeholder="Ежедневно 10:00–23:00"
                     />
                   </Field>
-                  <Field label={copy.cashierPhone}>
-                    <input
-                      inputMode="tel"
-                      value={settings.orderPhone}
-                      onChange={(event) => {
-                        const orderPhone = formatPhone(event.target.value);
-                        setSettings((current) => ({ ...current, orderPhone }));
-                        setOrderPhoneError((current) =>
-                          current ? cashierPhoneError(orderPhone, copy.cashierPhoneRequired) : "",
-                        );
-                      }}
-                      className={fieldClass}
-                      placeholder="+7 981 881-04-30"
-                      aria-invalid={orderPhoneError ? true : undefined}
-                    />
-                    {orderPhoneError ? (
-                      <p className="text-sm text-[#ff5a5a]" role="alert">
-                        {orderPhoneError}
-                      </p>
-                    ) : null}
-                  </Field>
-                  <label className="flex items-center gap-3 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={settings.orderEnabled}
-                      onChange={(event) => {
-                        const orderEnabled = event.target.checked;
-                        setSettings((current) => ({
-                          ...current,
-                          orderEnabled,
-                          ...(orderEnabled ? {} : { telegram: false, max: false }),
-                        }));
-                      }}
-                      className="size-4 accent-[#3dbe7a]"
-                    />
-                    {copy.acceptMessengerOrders}
-                  </label>
-                  <label
-                    className={`flex items-center gap-3 text-sm ${settings.orderEnabled ? "" : "opacity-60"}`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={settings.telegram}
-                      disabled={!settings.orderEnabled}
-                      onChange={(event) =>
-                        setSettings((current) => ({ ...current, telegram: event.target.checked }))
-                      }
-                      className="size-4 accent-[#3dbe7a]"
-                    />
-                    {copy.telegramOrders}
-                  </label>
-                  <label
-                    className={`flex items-center gap-3 text-sm ${settings.orderEnabled ? "" : "opacity-60"}`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={settings.max}
-                      disabled={!settings.orderEnabled}
-                      onChange={(event) =>
-                        setSettings((current) => ({ ...current, max: event.target.checked }))
-                      }
-                      className="size-4 accent-[#3dbe7a]"
-                    />
-                    {copy.maxOrders}
-                  </label>
                   <label className="flex items-center gap-3 text-sm">
                     <input
                       type="checkbox"
@@ -1120,11 +1232,14 @@ function MenuEditor({
                     />
                     {copy.showCallButton}
                   </label>
+                  <p className="text-sm leading-6 text-muted">
+                    Канал связи клиента с кассиром (Telegram / MAX) настраивается в разделе «Способы оплаты».
+                  </p>
                   {settingsError ? <p className="text-sm text-[#e2b2a2]">{settingsError}</p> : null}
                   {settingsMessage ? <p className="text-sm text-accent">{settingsMessage}</p> : null}
                   <button
                     type="button"
-                    onClick={() => void saveVenueSettings()}
+                    onClick={() => void saveVenueSettings("advanced")}
                     disabled={savingSettings}
                     className="h-12 rounded-full bg-accent px-5 text-sm font-medium text-[#062117] disabled:opacity-60"
                   >
@@ -1162,16 +1277,60 @@ function MenuEditor({
           onSaveIcon={setPwaIcon}
           onDeleteIcon={deletePwaIcon}
         />
-        {savePaymentSettings ? (
-          <OwnerPaymentSettingsSection
-            saved={paymentSettingsSaved ?? defaultOwnerPaymentSettings()}
-            storage={paymentSettingsStorage}
-            loadError={paymentSettingsError}
-            onSave={savePaymentSettings}
-          />
-        ) : null}
-        <OwnerRobokassaComingSoonSection />
-        <OwnerTelegramNotifications />
+        <LazyOwnerMarketingSection
+          venueName={menu.venue.name}
+          bannerSrc={bannerSrc}
+          hasBanner={Boolean(menu.venue.banner)}
+          theme={theme}
+          slug={site?.slug ?? ""}
+          published={Boolean(site?.published)}
+          pwaName={pwaName}
+          pwaIconPath={pwaIcon}
+          pwaStorage={pwaStorage}
+        />
+        <OwnerPaymentSettingsSection
+          saved={paymentSettingsSaved ?? defaultOwnerPaymentSettings()}
+          storage={paymentSettingsStorage}
+          loadError={paymentSettingsError}
+          onSave={savePaymentSettings}
+          contact={{
+            orderPhone: settings.orderPhone,
+            orderEnabled: settings.orderEnabled,
+            telegram: settings.telegram,
+            max: settings.max,
+            orderPhoneError,
+            labels: {
+              cashierPhone: copy.cashierPhone,
+              acceptMessengerOrders: copy.acceptMessengerOrders,
+              telegramOrders: copy.telegramOrders,
+              maxOrders: copy.maxOrders,
+            },
+            saving: savingSettings,
+            saveError: contactSaveError,
+            saveMessage: contactSaveMessage,
+            onOrderPhoneChange: (orderPhone) => {
+              setSettings((current) => ({ ...current, orderPhone }));
+              setOrderPhoneError((current) =>
+                current ? cashierPhoneError(orderPhone, copy.cashierPhoneRequired) : "",
+              );
+            },
+            onOrderEnabledChange: (orderEnabled) => {
+              setSettings((current) => ({
+                ...current,
+                orderEnabled,
+                ...(orderEnabled ? {} : { telegram: false, max: false }),
+              }));
+            },
+            onTelegramChange: (telegram) => {
+              setSettings((current) => ({ ...current, telegram }));
+            },
+            onMaxChange: (max) => {
+              setSettings((current) => ({ ...current, max }));
+            },
+            onSaveContact: () => void saveVenueSettings("contact"),
+          }}
+        />
+        <LazyOwnerTelegramNotifications />
       </div>
     );
   }
@@ -1586,37 +1745,70 @@ const fieldClass =
 const tinyButton =
   "inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3 text-xs text-muted";
 
+type OwnerCashierContactProps = {
+  orderPhone: string;
+  orderEnabled: boolean;
+  telegram: boolean;
+  max: boolean;
+  orderPhoneError: string;
+  labels: {
+    cashierPhone: string;
+    acceptMessengerOrders: string;
+    telegramOrders: string;
+    maxOrders: string;
+  };
+  saving: boolean;
+  saveError: string;
+  saveMessage: string;
+  onOrderPhoneChange: (orderPhone: string) => void;
+  onOrderEnabledChange: (orderEnabled: boolean) => void;
+  onTelegramChange: (telegram: boolean) => void;
+  onMaxChange: (max: boolean) => void;
+  onSaveContact: () => void;
+};
+
 function OwnerPaymentSettingsSection({
   saved,
   storage,
   loadError,
   onSave,
+  contact,
 }: {
   saved: OwnerPaymentSettings;
   storage: "ready" | "missing";
   loadError: string;
-  onSave: (settings: OwnerPaymentSettings) => Promise<{ ok: true } | { ok: false; message: string }>;
+  onSave?: (
+    settings: OwnerPaymentSettings,
+  ) => Promise<{ ok: true } | { ok: false; message: string }>;
+  contact: OwnerCashierContactProps;
 }) {
   const [draft, setDraft] = useState<OwnerPaymentSettings>(saved);
+  const [draftSource, setDraftSource] = useState(saved);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ tone: "error" | "success"; text: string } | null>(null);
-  const unavailable = storage === "missing";
+  const [notice, setNotice] = useState<{ tone: "error" | "success"; text: string } | null>(
+    loadError ? { tone: "error", text: loadError } : null,
+  );
+  const unavailable = !onSave || storage === "missing";
 
-  useEffect(() => {
+  if (draftSource !== saved) {
+    setDraftSource(saved);
     setDraft(saved);
-  }, [saved]);
-
-  useEffect(() => {
-    if (loadError) setNotice({ tone: "error", text: loadError });
-  }, [loadError]);
+  }
 
   const save = async () => {
     setNotice(null);
-    if (unavailable) {
+    if (!onSave || unavailable) {
       setNotice({
         tone: "error",
         text: "Сохранение способов оплаты пока недоступно. Обновление базы ещё не применено.",
+      });
+      return;
+    }
+    if (draft.manualTransferEnabled && (!draft.manualTransferAccount.trim() || !draft.manualTransferBank.trim())) {
+      setNotice({
+        tone: "error",
+        text: "Укажите номер для перевода и название банка.",
       });
       return;
     }
@@ -1631,6 +1823,11 @@ function OwnerPaymentSettingsSection({
     const result = await onSave({
       onPickupEnabled: draft.onPickupEnabled,
       manualTransferEnabled: draft.manualTransferEnabled,
+      manualTransferAccount: draft.manualTransferAccount.trim().slice(0, MANUAL_TRANSFER_ACCOUNT_MAX),
+      manualTransferBank: draft.manualTransferBank.trim().slice(0, MANUAL_TRANSFER_BANK_MAX),
+      manualTransferRecipientName: draft.manualTransferRecipientName
+        .trim()
+        .slice(0, MANUAL_TRANSFER_RECIPIENT_MAX),
       manualTransferInstructions: draft.manualTransferInstructions.slice(0, MANUAL_TRANSFER_INSTRUCTIONS_MAX),
     });
     setBusy(false);
@@ -1653,103 +1850,203 @@ function OwnerPaymentSettingsSection({
         <ChevronDown className={`size-5 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open ? (
-        <div className="grid gap-4 border-t border-line px-4 py-5">
-          <p className="text-sm leading-6 text-muted">
-            Выберите, как гости смогут оплатить заказ. Онлайн-оплата появится позже.
-          </p>
-          <label className={`flex items-center gap-3 text-sm ${unavailable ? "opacity-60" : ""}`}>
-            <input
-              type="checkbox"
-              checked={draft.onPickupEnabled}
-              disabled={unavailable || busy}
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, onPickupEnabled: event.target.checked }))
-              }
-              className="size-4 accent-[#3dbe7a]"
-            />
-            Оплата при получении
-          </label>
-          <label className={`flex items-center gap-3 text-sm ${unavailable ? "opacity-60" : ""}`}>
-            <input
-              type="checkbox"
-              checked={draft.manualTransferEnabled}
-              disabled={unavailable || busy}
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, manualTransferEnabled: event.target.checked }))
-              }
-              className="size-4 accent-[#3dbe7a]"
-            />
-            Перевод по реквизитам
-          </label>
-          <Field label="Инструкция для перевода">
-            <textarea
-              value={draft.manualTransferInstructions}
-              maxLength={MANUAL_TRANSFER_INSTRUCTIONS_MAX}
-              disabled={unavailable || busy || !draft.manualTransferEnabled}
-              onChange={(event) =>
-                setDraft((current) => ({
-                  ...current,
-                  manualTransferInstructions: event.target.value.slice(0, MANUAL_TRANSFER_INSTRUCTIONS_MAX),
-                }))
-              }
-              className="min-h-28 w-full resize-y rounded-2xl border border-line bg-background px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted/70 focus:border-accent/60 disabled:opacity-60"
-              placeholder="Номер карты, СБП или другие реквизиты для гостя"
-            />
-            <p className="text-xs text-muted">
-              {draft.manualTransferInstructions.length} / {MANUAL_TRANSFER_INSTRUCTIONS_MAX}
+        <div className="grid gap-5 border-t border-line px-4 py-5">
+          <div className="grid gap-4">
+            <p className="text-sm leading-6 text-muted">
+              Доступны оплата при получении и оплата переводом. Онлайн-оплата пока недоступна и не
+              настраивается.
             </p>
-          </Field>
-          <label className="flex items-center gap-3 text-sm opacity-60">
-            <input type="checkbox" checked={false} disabled className="size-4 accent-[#3dbe7a]" />
-            Онлайн-оплата (пока недоступна)
-          </label>
-          {notice ? (
-            <p className={`text-sm ${notice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`} role="status">
-              {notice.text}
-            </p>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => void save()}
-            disabled={busy || unavailable}
-            className="h-12 rounded-full bg-accent px-5 text-sm font-medium text-[#062117] disabled:opacity-60"
-          >
-            {busy ? "Сохраняем…" : "Сохранить способы оплаты"}
-          </button>
-        </div>
-      ) : null}
-    </section>
-  );
-}
+            <label className={`flex items-center gap-3 text-sm ${unavailable ? "opacity-60" : ""}`}>
+              <input
+                type="checkbox"
+                checked={draft.onPickupEnabled}
+                disabled={unavailable || busy}
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, onPickupEnabled: event.target.checked }))
+                }
+                className="size-4 accent-[#3dbe7a]"
+              />
+              Оплата при получении
+            </label>
+            <label className={`flex items-center gap-3 text-sm ${unavailable ? "opacity-60" : ""}`}>
+              <input
+                type="checkbox"
+                checked={draft.manualTransferEnabled}
+                disabled={unavailable || busy}
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, manualTransferEnabled: event.target.checked }))
+                }
+                className="size-4 accent-[#3dbe7a]"
+              />
+              Оплата переводом
+            </label>
+            {draft.manualTransferEnabled ? (
+              <div className="grid gap-4 rounded-2xl border border-line bg-background/50 p-4">
+                <Field label="Номер телефона или счёта для перевода">
+                  <input
+                    type="text"
+                    value={draft.manualTransferAccount}
+                    maxLength={MANUAL_TRANSFER_ACCOUNT_MAX}
+                    disabled={unavailable || busy}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        manualTransferAccount: event.target.value.slice(0, MANUAL_TRANSFER_ACCOUNT_MAX),
+                      }))
+                    }
+                    className={`${fieldClass} disabled:opacity-60`}
+                    placeholder="+7 … или номер счёта"
+                  />
+                </Field>
+                <Field label="Название банка">
+                  <input
+                    type="text"
+                    value={draft.manualTransferBank}
+                    maxLength={MANUAL_TRANSFER_BANK_MAX}
+                    disabled={unavailable || busy}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        manualTransferBank: event.target.value.slice(0, MANUAL_TRANSFER_BANK_MAX),
+                      }))
+                    }
+                    className={`${fieldClass} disabled:opacity-60`}
+                    placeholder="Например, Сбербанк"
+                  />
+                </Field>
+                <Field label="Имя получателя (необязательно)">
+                  <input
+                    type="text"
+                    value={draft.manualTransferRecipientName}
+                    maxLength={MANUAL_TRANSFER_RECIPIENT_MAX}
+                    disabled={unavailable || busy}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        manualTransferRecipientName: event.target.value.slice(
+                          0,
+                          MANUAL_TRANSFER_RECIPIENT_MAX,
+                        ),
+                      }))
+                    }
+                    className={`${fieldClass} disabled:opacity-60`}
+                    placeholder="Как указать получателя"
+                  />
+                </Field>
+                <Field label="Инструкция для клиента (необязательно)">
+                  <textarea
+                    value={draft.manualTransferInstructions}
+                    maxLength={MANUAL_TRANSFER_INSTRUCTIONS_MAX}
+                    disabled={unavailable || busy}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        manualTransferInstructions: event.target.value.slice(
+                          0,
+                          MANUAL_TRANSFER_INSTRUCTIONS_MAX,
+                        ),
+                      }))
+                    }
+                    className="min-h-28 w-full resize-y rounded-2xl border border-line bg-background px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted/70 focus:border-accent/60 disabled:opacity-60"
+                    placeholder="Комментарий к переводу, срок проверки оплаты и т.п."
+                  />
+                  <p className="text-xs text-muted">
+                    {draft.manualTransferInstructions.length} / {MANUAL_TRANSFER_INSTRUCTIONS_MAX}
+                  </p>
+                </Field>
+              </div>
+            ) : null}
+            <label className="flex items-center gap-3 text-sm opacity-60">
+              <input type="checkbox" checked={false} disabled className="size-4 accent-[#3dbe7a]" />
+              Онлайн-оплата (пока недоступна)
+            </label>
+            {notice ? (
+              <p
+                className={`text-sm ${notice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
+                role="status"
+              >
+                {notice.text}
+              </p>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void save()}
+              disabled={busy || unavailable}
+              className="h-12 rounded-full bg-accent px-5 text-sm font-medium text-[#062117] disabled:opacity-60"
+            >
+              {busy ? "Сохраняем…" : "Сохранить способы оплаты"}
+            </button>
+          </div>
 
-function OwnerRobokassaComingSoonSection() {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
-      >
-        <span className="min-w-0">
-          <span className="block font-medium">Онлайн-оплата — Robokassa</span>
-          <span className="mt-1 block text-sm font-medium text-accent">Robokassa — в разработке</span>
-        </span>
-        <ChevronDown className={`size-5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
-      </button>
-      {open ? (
-        <div className="grid gap-4 border-t border-line px-4 py-5">
-          <div
-            className="rounded-2xl border border-accent/35 bg-accent/10 px-4 py-3"
-            role="status"
-          >
-            <p className="text-sm font-semibold text-foreground">Robokassa — в разработке</p>
-            <p className="mt-2 text-sm leading-6 text-muted">
-              Подключение онлайн-оплаты через Robokassa пока недоступно. Мы работаем над этой функцией.
-              О подключении сообщим дополнительно.
-            </p>
+          <div className="grid gap-4 rounded-2xl border border-dashed border-line bg-background/40 p-4">
+            <div>
+              <p className="text-sm font-medium">Связь с кассиром</p>
+              <p className="mt-1 text-sm leading-6 text-muted">
+                Как гость сам связывается с кассиром: телефон для звонка и мессенджеры для сообщения.
+                Не влияет на то, куда вам приходят уведомления о заказах — боты подключаются в блоке
+                ниже.
+              </p>
+            </div>
+            <Field label={contact.labels.cashierPhone}>
+              <input
+                inputMode="tel"
+                value={contact.orderPhone}
+                onChange={(event) => contact.onOrderPhoneChange(formatPhone(event.target.value))}
+                disabled={contact.saving}
+                className={`${fieldClass} disabled:opacity-60`}
+                placeholder="+7 981 881-04-30"
+                aria-invalid={contact.orderPhoneError ? true : undefined}
+              />
+              {contact.orderPhoneError ? (
+                <p className="text-sm text-[#ff5a5a]" role="alert">
+                  {contact.orderPhoneError}
+                </p>
+              ) : null}
+            </Field>
+            <label className="flex items-center gap-3 text-sm">
+              <input
+                type="checkbox"
+                checked={contact.orderEnabled}
+                disabled={contact.saving}
+                onChange={(event) => contact.onOrderEnabledChange(event.target.checked)}
+                className="size-4 accent-[#3dbe7a]"
+              />
+              {contact.labels.acceptMessengerOrders}
+            </label>
+            <label
+              className={`flex items-center gap-3 text-sm ${contact.orderEnabled ? "" : "opacity-60"}`}
+            >
+              <input
+                type="checkbox"
+                checked={contact.telegram}
+                disabled={!contact.orderEnabled || contact.saving}
+                onChange={(event) => contact.onTelegramChange(event.target.checked)}
+                className="size-4 accent-[#3dbe7a]"
+              />
+              {contact.labels.telegramOrders}
+            </label>
+            <label
+              className={`flex items-center gap-3 text-sm ${contact.orderEnabled ? "" : "opacity-60"}`}
+            >
+              <input
+                type="checkbox"
+                checked={contact.max}
+                disabled={!contact.orderEnabled || contact.saving}
+                onChange={(event) => contact.onMaxChange(event.target.checked)}
+                className="size-4 accent-[#3dbe7a]"
+              />
+              {contact.labels.maxOrders}
+            </label>
+            {contact.saveError ? <p className="text-sm text-[#e2b2a2]">{contact.saveError}</p> : null}
+            {contact.saveMessage ? <p className="text-sm text-accent">{contact.saveMessage}</p> : null}
+            <button
+              type="button"
+              onClick={contact.onSaveContact}
+              disabled={contact.saving}
+              className="h-12 rounded-full border border-line bg-card px-5 text-sm font-medium disabled:opacity-60"
+            >
+              {contact.saving ? "Сохраняем…" : "Сохранить связь с кассиром"}
+            </button>
           </div>
         </div>
       ) : null}
@@ -1779,14 +2076,16 @@ function OwnerThemeSection({
   };
 }) {
   const [selected, setSelected] = useState(saved);
+  const [selectedSource, setSelectedSource] = useState(saved);
   const [notice, setNotice] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const unavailable = storage === "missing";
 
-  useEffect(() => {
+  if (saved !== selectedSource) {
+    setSelectedSource(saved);
     setSelected(saved);
-  }, [saved]);
+  }
 
   const preview = () => {
     if (!site?.slug || !site.published) {
@@ -1950,6 +2249,7 @@ function OwnerAppSection({
   onDeleteIcon: () => Promise<{ ok: true } | { ok: false; message: string }>;
 }) {
   const [name, setName] = useState(savedName);
+  const [nameSource, setNameSource] = useState(savedName);
   const [notice, setNotice] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
@@ -1957,9 +2257,10 @@ function OwnerAppSection({
   const previewName = name.trim() || venueName.trim() || "Приложение";
   const previewSrc = iconPath ? menuPhotoUrl(iconPath) : "/icons/icon-192.png";
 
-  useEffect(() => {
+  if (savedName !== nameSource) {
+    setNameSource(savedName);
     setName(savedName);
-  }, [savedName]);
+  }
 
   const saveName = async () => {
     setBusy(true);
@@ -2140,11 +2441,14 @@ function CategoryManager({
         </p>
       ) : null}
       {categories.length === 0 ? <p className="mt-3 text-sm text-muted">{emptyLabel}</p> : null}
-      <ul className="mt-3 grid gap-3 lg:grid-cols-2">
+      <ul className="mt-3 grid w-full grid-cols-1 gap-3">
         {categories.map((category) => {
           const editing = editingId === category.id;
           return (
-            <li key={category.id} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+            <li
+              key={category.id}
+              className="grid w-full grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+            >
               {editing ? (
                 <input
                   value={drafts[category.id] ?? category.name}

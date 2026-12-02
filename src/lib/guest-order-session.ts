@@ -11,6 +11,10 @@ export type GuestOrderSessionRecord = {
   orderId: string;
   idempotencyKey: string;
   orderCode: string;
+  /** on_pickup | manual_transfer — без PII. */
+  paymentMethod?: "on_pickup" | "manual_transfer" | "";
+  /** telegram | max — канал связи с кассиром. */
+  contactChannel?: "telegram" | "max" | "";
 };
 
 export function guestOrderStatusLabel(status: string): string {
@@ -49,11 +53,22 @@ export function saveGuestOrderSession(record: GuestOrderSessionRecord) {
   const orderCode = record.orderCode.trim();
   if (!slug || !orderId || !idempotencyKey || !orderCode) return;
 
+  const paymentMethod =
+    record.paymentMethod === "on_pickup" || record.paymentMethod === "manual_transfer"
+      ? record.paymentMethod
+      : "";
+  const contactChannel =
+    record.contactChannel === "telegram" || record.contactChannel === "max"
+      ? record.contactChannel
+      : "";
+
   const payload: GuestOrderSessionRecord = {
     slug,
     orderId,
     idempotencyKey,
     orderCode,
+    paymentMethod,
+    contactChannel,
   };
 
   try {
@@ -98,11 +113,21 @@ export function loadGuestOrderSession(slug: string, orderId: string): GuestOrder
     }
     if (parsed.slug.trim().toLowerCase() !== normalizedSlug) return null;
     if (parsed.orderId.trim().toLowerCase() !== normalizedOrderId) return null;
+    const paymentMethod =
+      parsed.paymentMethod === "on_pickup" || parsed.paymentMethod === "manual_transfer"
+        ? parsed.paymentMethod
+        : "";
+    const contactChannel =
+      parsed.contactChannel === "telegram" || parsed.contactChannel === "max"
+        ? parsed.contactChannel
+        : "";
     return {
       slug: normalizedSlug,
       orderId: normalizedOrderId,
       idempotencyKey: parsed.idempotencyKey.trim().toLowerCase(),
       orderCode: parsed.orderCode.trim(),
+      paymentMethod,
+      contactChannel,
     };
   } catch {
     return null;

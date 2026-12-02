@@ -11,6 +11,19 @@ import { isMissingPwaColumn, pwaNameFromValue, readSquareIconBlob, reportPwaIcon
 import { ownerWriteOk } from "@/lib/notify-public-menu-changed";
 import { getSupabase } from "@/lib/supabase";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  MANUAL_TRANSFER_ACCOUNT_MAX,
+  MANUAL_TRANSFER_BANK_MAX,
+  MANUAL_TRANSFER_INSTRUCTIONS_MAX,
+  MANUAL_TRANSFER_RECIPIENT_MAX,
+} from "@/lib/guest-payment-options";
+
+export {
+  MANUAL_TRANSFER_ACCOUNT_MAX,
+  MANUAL_TRANSFER_BANK_MAX,
+  MANUAL_TRANSFER_INSTRUCTIONS_MAX,
+  MANUAL_TRANSFER_RECIPIENT_MAX,
+};
 
 export type OwnerSettings = {
   name: string;
@@ -26,11 +39,12 @@ export type OwnerSettings = {
   callButtonEnabled: boolean;
 };
 
-export const MANUAL_TRANSFER_INSTRUCTIONS_MAX = 2000;
-
 export type OwnerPaymentSettings = {
   onPickupEnabled: boolean;
   manualTransferEnabled: boolean;
+  manualTransferAccount: string;
+  manualTransferBank: string;
+  manualTransferRecipientName: string;
   manualTransferInstructions: string;
 };
 
@@ -38,6 +52,9 @@ export function defaultOwnerPaymentSettings(): OwnerPaymentSettings {
   return {
     onPickupEnabled: true,
     manualTransferEnabled: false,
+    manualTransferAccount: "",
+    manualTransferBank: "",
+    manualTransferRecipientName: "",
     manualTransferInstructions: "",
   };
 }
@@ -293,12 +310,27 @@ export function useOwnerMenu(businessId: string) {
         message: `Инструкция для перевода не длиннее ${MANUAL_TRANSFER_INSTRUCTIONS_MAX} символов.`,
       };
     }
+    const account = settings.manualTransferAccount.trim().slice(0, MANUAL_TRANSFER_ACCOUNT_MAX);
+    const bank = settings.manualTransferBank.trim().slice(0, MANUAL_TRANSFER_BANK_MAX);
+    const recipientName = settings.manualTransferRecipientName
+      .trim()
+      .slice(0, MANUAL_TRANSFER_RECIPIENT_MAX);
     const instructions = rawInstructions.slice(0, MANUAL_TRANSFER_INSTRUCTIONS_MAX);
+
+    if (settings.manualTransferEnabled === true && (!account || !bank)) {
+      return {
+        ok: false as const,
+        message: "Укажите номер для перевода и название банка.",
+      };
+    }
 
     const payload = {
       business_id: owned.businessId,
       on_pickup_enabled: settings.onPickupEnabled === true,
       manual_transfer_enabled: settings.manualTransferEnabled === true,
+      manual_transfer_account: account,
+      manual_transfer_bank: bank,
+      manual_transfer_recipient_name: recipientName,
       manual_transfer_instructions: instructions,
       online_enabled: false,
       preferred_online_provider: null as string | null,
@@ -334,7 +366,7 @@ export function useOwnerMenu(businessId: string) {
 
     const { data, error: saveError } = await writer
       .select(
-        "business_id, on_pickup_enabled, manual_transfer_enabled, manual_transfer_instructions, online_enabled, preferred_online_provider",
+        "business_id, on_pickup_enabled, manual_transfer_enabled, manual_transfer_account, manual_transfer_bank, manual_transfer_recipient_name, manual_transfer_instructions, online_enabled, preferred_online_provider",
       )
       .maybeSingle();
 
@@ -344,6 +376,13 @@ export function useOwnerMenu(businessId: string) {
         return {
           ok: false as const,
           message: "Сохранение способов оплаты пока недоступно. Обновление базы ещё не применено.",
+        };
+      }
+      if (isMissingTransferDetailsColumn(saveError)) {
+        return {
+          ok: false as const,
+          message:
+            "Реквизиты перевода пока недоступны. Сначала примените обновление базы (миграция 65).",
         };
       }
       return {
@@ -932,6 +971,7 @@ export function useOwnerMenu(businessId: string) {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const uploaded = await owned.supabase.storage.from(MENU_PHOTOS_BUCKET).upload(path, bytes, {
       contentType: "image/jpeg",
+      cacheControl: "31536000",
       upsert: false,
     });
     if (uploaded.error) {
@@ -1045,19 +1085,33 @@ type PaymentSettingsRow = {
   business_id: string;
   on_pickup_enabled?: boolean | null;
   manual_transfer_enabled?: boolean | null;
+  manual_transfer_account?: string | null;
+  manual_transfer_bank?: string | null;
+  manual_transfer_recipient_name?: string | null;
   manual_transfer_instructions?: string | null;
   online_enabled?: boolean | null;
   preferred_online_provider?: string | null;
 };
 
 async function loadPaymentSettingsRow(supabase: SupabaseClient, businessId: string) {
-  const { data, error } = await supabase
+  const fullSelect =
+    "business_id, on_pickup_enabled, manual_transfer_enabled, manual_transfer_account, manual_transfer_bank, manual_transfer_recipient_name, manual_transfer_instructions, online_enabled, preferred_online_provider";
+  const legacySelect =
+    "business_id, on_pickup_enabled, manual_transfer_enabled, manual_transfer_instructions, online_enabled, preferred_online_provider";
+
+  let { data, error } = await supabase
     .from("business_payment_settings")
-    .select(
-      "business_id, on_pickup_enabled, manual_transfer_enabled, manual_transfer_instructions, online_enabled, preferred_online_provider",
-    )
+    .select(fullSelect)
     .eq("business_id", businessId)
     .maybeSingle();
+
+  if (error && isMissingTransferDetailsColumn(error)) {
+    ({ data, error } = await supabase
+      .from("business_payment_settings")
+      .select(legacySelect)
+      .eq("business_id", businessId)
+      .maybeSingle());
+  }
 
   if (error) {
     if (isMissingPaymentSettingsRelation(error)) {
@@ -1097,8 +1151,31 @@ function paymentSettingsFromRow(row: PaymentSettingsRow): OwnerPaymentSettings {
   return {
     onPickupEnabled: row.on_pickup_enabled !== false,
     manualTransferEnabled: row.manual_transfer_enabled === true,
+    manualTransferAccount:
+      typeof row.manual_transfer_account === "string"
+        ? row.manual_transfer_account.slice(0, MANUAL_TRANSFER_ACCOUNT_MAX)
+        : "",
+    manualTransferBank:
+      typeof row.manual_transfer_bank === "string"
+        ? row.manual_transfer_bank.slice(0, MANUAL_TRANSFER_BANK_MAX)
+        : "",
+    manualTransferRecipientName:
+      typeof row.manual_transfer_recipient_name === "string"
+        ? row.manual_transfer_recipient_name.slice(0, MANUAL_TRANSFER_RECIPIENT_MAX)
+        : "",
     manualTransferInstructions: instructions,
   };
+}
+
+function isMissingTransferDetailsColumn(error: { code?: string; message?: string } | null | undefined) {
+  if (!error) return false;
+  const message = error.message?.toLowerCase() ?? "";
+  return (
+    message.includes("manual_transfer_account") ||
+    message.includes("manual_transfer_bank") ||
+    message.includes("manual_transfer_recipient_name") ||
+    error.code === "PGRST204"
+  );
 }
 
 function isMissingPaymentSettingsRelation(error: { code?: string; message?: string } | null | undefined) {
@@ -1219,6 +1296,8 @@ async function uploadJpeg(supabase: SupabaseClient, path: string, file: File, fa
 
   const { error } = await supabase.storage.from(MENU_PHOTOS_BUCKET).upload(path, blob, {
     contentType: "image/jpeg",
+    // Unique object paths (timestamp in filename) → long browser/CDN cache is safe.
+    cacheControl: "31536000",
     upsert: false,
   });
   if (error) return { ok: false as const, message: failMessage, error };

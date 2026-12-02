@@ -4,6 +4,8 @@ import { useEffect, useId, useRef } from "react";
 
 export const TURNSTILE_GUEST_ORDER_ACTION = "guest_order";
 
+export type TurnstileWidgetStatus = "loading" | "ready" | "error" | "expired";
+
 type TurnstileApi = {
   render: (
     element: string | HTMLElement,
@@ -32,27 +34,47 @@ const SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render
 
 let scriptPromise: Promise<void> | null = null;
 
-function loadTurnstileScript() {
+/** Loads the Cloudflare script once; safe to call repeatedly. Failed loads can be retried. */
+export function loadTurnstileScript() {
   if (typeof window === "undefined") return Promise.resolve();
   if (window.turnstile) return Promise.resolve();
   if (scriptPromise) return scriptPromise;
 
   scriptPromise = new Promise<void>((resolve, reject) => {
+    const finishOk = () => {
+      if (window.turnstile) resolve();
+      else reject(new Error("turnstile api missing"));
+    };
+    const finishErr = () => reject(new Error("turnstile script"));
+
     const existing = document.getElementById(SCRIPT_ID) as HTMLScriptElement | null;
     if (existing) {
-      existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener("error", () => reject(new Error("turnstile script")), { once: true });
+      if (window.turnstile) {
+        resolve();
+        return;
+      }
+      existing.addEventListener("load", finishOk, { once: true });
+      existing.addEventListener("error", finishErr, { once: true });
       return;
     }
+
     const script = document.createElement("script");
     script.id = SCRIPT_ID;
     script.src = SCRIPT_SRC;
     script.async = true;
     script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error("turnstile script"));
+    script.onload = finishOk;
+    script.onerror = finishErr;
     document.head.appendChild(script);
-  });
+  }).then(
+    () => undefined,
+    (error) => {
+      scriptPromise = null;
+      const stale = document.getElementById(SCRIPT_ID);
+      if (stale?.parentNode) stale.parentNode.removeChild(stale);
+      throw error;
+    },
+  );
 
   return scriptPromise;
 }
@@ -60,18 +82,26 @@ function loadTurnstileScript() {
 export function TurnstileWidget({
   siteKey,
   onToken,
+  onStatus,
 }: {
   siteKey: string;
   onToken: (token: string) => void;
+  onStatus?: (status: TurnstileWidgetStatus) => void;
 }) {
   const hostId = useId().replace(/:/g, "");
   const widgetIdRef = useRef<string | null>(null);
   const onTokenRef = useRef(onToken);
-  onTokenRef.current = onToken;
+  const onStatusRef = useRef(onStatus);
+
+  useEffect(() => {
+    onTokenRef.current = onToken;
+    onStatusRef.current = onStatus;
+  }, [onToken, onStatus]);
 
   useEffect(() => {
     if (!siteKey) return;
     let cancelled = false;
+    onStatusRef.current?.("loading");
 
     void loadTurnstileScript()
       .then(() => {
@@ -84,12 +114,25 @@ export function TurnstileWidget({
           action: TURNSTILE_GUEST_ORDER_ACTION,
           theme: "dark",
           size: "flexible",
-          callback: (token) => onTokenRef.current(token),
-          "expired-callback": () => onTokenRef.current(""),
-          "error-callback": () => onTokenRef.current(""),
+          callback: (token) => {
+            onStatusRef.current?.("ready");
+            onTokenRef.current(token);
+          },
+          "expired-callback": () => {
+            onStatusRef.current?.("expired");
+            onTokenRef.current("");
+          },
+          "error-callback": () => {
+            onStatusRef.current?.("error");
+            onTokenRef.current("");
+          },
         });
+        // Widget is rendered; token may arrive asynchronously via callback.
+        onStatusRef.current?.("ready");
       })
       .catch(() => {
+        if (cancelled) return;
+        onStatusRef.current?.("error");
         onTokenRef.current("");
       });
 

@@ -113,6 +113,9 @@ async function processOneJob(
     return markFailed(admin, job, "recipient chat missing", false);
   }
 
+  // Доставка определяется подключённым recipient (бот), не telegram_enabled
+  // (тот флаг — только клиентская кнопка «Связаться с кассиром»).
+
   const order = await loadOrder(admin, job.order_id, job.business_id);
   if (!order) {
     return markFailed(admin, job, "order missing", false);
@@ -288,7 +291,10 @@ function formatOrderMessage(
   lines.push(`Самовывоз: ${pickupLabel(order.pickup, order.pickup_time)}`);
   lines.push(`Гость: ${clip(order.customer_name, 80)}`);
   lines.push(`Телефон: ${clip(order.customer_phone, 40)}`);
-  lines.push(`Канал гостя: ${order.channel === "max" ? "MAX" : "Telegram"}`);
+  // orders.channel — служебная метка клиентской связи, не канал outbox.
+  if (order.channel === "max") lines.push("Клиентская связь: MAX");
+  else if (order.channel === "telegram") lines.push("Клиентская связь: Telegram");
+  // channel=none — клиентские мессенджеры выключены; строку не добавляем.
   const payLabel = paymentMethodLabel(payment?.method ?? null);
   if (payLabel) lines.push(`Оплата: ${payLabel}`);
   lines.push("");

@@ -6,7 +6,8 @@ type Body = {
 
 /**
  * Guest order status (capability: orderId path + idempotencyKey body).
- * Returns only { ok, status }. Never logs keys or order payloads.
+ * Returns order status + paymentMethod/paymentStatus + public transfer (no secrets).
+ * Never logs keys or order payloads.
  */
 export async function POST(
   request: Request,
@@ -41,7 +42,13 @@ export async function POST(
     return Response.json({ ok: false, message: result.message }, { status: result.status });
   }
 
-  return Response.json({ ok: true, status: result.status });
+  return Response.json({
+    ok: true,
+    status: result.status,
+    paymentMethod: result.paymentMethod,
+    paymentStatus: result.paymentStatus,
+    transfer: result.transfer,
+  });
 }
 
 export async function GET() {

@@ -4,19 +4,12 @@ import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from
 import { ChevronDown } from "lucide-react";
 import { menuPhotoUrl } from "@/lib/photos";
 import { menuThemeClass, type MenuTheme } from "@/lib/menu-theme";
-import {
-  parseReviewPlatformUrl,
-  reviewPlatformStyle,
-  type MarketingQrAssets,
-  type ReviewLinkOk,
-  type ReviewPlatform,
-} from "@/lib/marketing-qr";
+import { type MarketingQrAssets } from "@/lib/marketing-qr";
 import { venueMarketingFileStem, venuePublicMenuUrl } from "@/lib/venue-public-url";
+import { OwnerYandexReviewCards } from "@/components/owner-yandex-review-cards";
 
 const FLYER_WIDTH = 1080;
 const FLYER_HEIGHT = 1920;
-const REVIEW_WIDTH = 1080;
-const REVIEW_HEIGHT = 1440;
 const APP_ICON_SIZE = 118;
 const APP_ICON_RADIUS = 27;
 const DEFAULT_HEADLINE = "Меню и заказ онлайн";
@@ -164,12 +157,6 @@ export function OwnerMarketingSection({
   const [notice, setNotice] = useState<Notice | null>(null);
   const flyerRef = useRef<HTMLDivElement | null>(null);
 
-  const [reviewRaw, setReviewRaw] = useState("");
-  const [reviewQr, setReviewQr] = useState<MarketingQrAssets | null>(null);
-  const [reviewBusy, setReviewBusy] = useState<"png" | "pdf" | "qr-png" | "qr-svg" | null>(null);
-  const [reviewNotice, setReviewNotice] = useState<Notice | null>(null);
-  const reviewFlyerRef = useRef<HTMLDivElement | null>(null);
-
   const menuUrl = useMemo(() => {
     if (typeof window === "undefined") return "";
     if (!slug.trim() || !published) return "";
@@ -181,9 +168,6 @@ export function OwnerMarketingSection({
     [slug, venueName],
   );
 
-  const reviewParsed = useMemo(() => parseReviewPlatformUrl(reviewRaw), [reviewRaw]);
-  const reviewLink: ReviewLinkOk | null = reviewParsed.ok ? reviewParsed : null;
-
   const appIconSrc = pwaIconPath ? menuPhotoUrl(pwaIconPath) : "";
   const appTitle = (pwaName.trim() || venueName.trim() || "Приложение").slice(0, 40);
   const canShowAppBlock = pwaStorage === "ready" && Boolean(appIconSrc);
@@ -191,10 +175,6 @@ export function OwnerMarketingSection({
   const appEnabled = wantApp && canShowAppBlock;
   const qrDataUrl = qrPayload?.url === menuUrl ? qrPayload.png : "";
   const qrSvg = qrPayload?.url === menuUrl ? qrPayload.svg : "";
-  const reviewQrDataUrl =
-    reviewLink && reviewQr?.url === reviewLink.url ? reviewQr.png : "";
-  const reviewQrSvg =
-    reviewLink && reviewQr?.url === reviewLink.url ? reviewQr.svg : "";
 
   // QR generation (and `qrcode`) only after the section is opened.
   useEffect(() => {
@@ -218,31 +198,6 @@ export function OwnerMarketingSection({
       cancelled = true;
     };
   }, [open, menuUrl]);
-
-  useEffect(() => {
-    if (!open || !reviewLink) {
-      return;
-    }
-    let cancelled = false;
-
-    void (async () => {
-      try {
-        const { generateMarketingQr } = await import("@/lib/marketing-qr-generate");
-        const assets = await generateMarketingQr(reviewLink.url);
-        if (cancelled) return;
-        setReviewQr(assets);
-        setReviewNotice(null);
-      } catch {
-        if (cancelled) return;
-        setReviewQr(null);
-        setReviewNotice({ tone: "error", text: "Не удалось сгенерировать QR-код для отзывов." });
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [open, reviewLink]);
 
   const exportFlyerPng = async () => {
     if (!flyerRef.current || !menuUrl || !qrDataUrl) {
@@ -316,83 +271,6 @@ export function OwnerMarketingSection({
     }
   };
 
-  const exportReviewFlyerPng = async () => {
-    if (!reviewFlyerRef.current || !reviewLink || !reviewQrDataUrl) {
-      setReviewNotice({
-        tone: "error",
-        text: "Вставьте корректную ссылку 2ГИС или Яндекс Карт.",
-      });
-      return;
-    }
-    setReviewBusy("png");
-    setReviewNotice(null);
-    try {
-      const dataUrl = await exportNodePng(reviewFlyerRef.current, REVIEW_WIDTH, REVIEW_HEIGHT);
-      downloadDataUrl(dataUrl, `${fileStem}-reviews.png`);
-      setReviewNotice({ tone: "success", text: "PNG макета отзывов скачан." });
-    } catch {
-      setReviewNotice({ tone: "error", text: "Не удалось сохранить PNG макета отзывов." });
-    } finally {
-      setReviewBusy(null);
-    }
-  };
-
-  const exportReviewFlyerPdf = async () => {
-    if (!reviewFlyerRef.current || !reviewLink || !reviewQrDataUrl) {
-      setReviewNotice({
-        tone: "error",
-        text: "Вставьте корректную ссылку 2ГИС или Яндекс Карт.",
-      });
-      return;
-    }
-    setReviewBusy("pdf");
-    setReviewNotice(null);
-    try {
-      await exportNodePdf(
-        reviewFlyerRef.current,
-        REVIEW_WIDTH,
-        REVIEW_HEIGHT,
-        `${fileStem}-reviews.pdf`,
-      );
-      setReviewNotice({ tone: "success", text: "PDF макета отзывов скачан." });
-    } catch {
-      setReviewNotice({ tone: "error", text: "Не удалось сохранить PDF макета отзывов." });
-    } finally {
-      setReviewBusy(null);
-    }
-  };
-
-  const exportReviewQrPng = async () => {
-    if (!reviewQrDataUrl || !reviewLink) {
-      setReviewNotice({ tone: "error", text: "QR-код отзывов пока недоступен." });
-      return;
-    }
-    setReviewBusy("qr-png");
-    setReviewNotice(null);
-    try {
-      downloadDataUrl(reviewQrDataUrl, `${fileStem}-reviews-qr.png`);
-      setReviewNotice({ tone: "success", text: "QR-код отзывов PNG скачан." });
-    } finally {
-      setReviewBusy(null);
-    }
-  };
-
-  const exportReviewQrSvg = async () => {
-    if (!reviewQrSvg || !reviewLink) {
-      setReviewNotice({ tone: "error", text: "QR-код отзывов пока недоступен." });
-      return;
-    }
-    setReviewBusy("qr-svg");
-    setReviewNotice(null);
-    try {
-      const blob = new Blob([reviewQrSvg], { type: "image/svg+xml;charset=utf-8" });
-      downloadBlob(blob, `${fileStem}-reviews-qr.svg`);
-      setReviewNotice({ tone: "success", text: "QR-код отзывов SVG скачан." });
-    } finally {
-      setReviewBusy(null);
-    }
-  };
-
   return (
     <section className="panel-card panel-card-flush mt-6">
       <button
@@ -408,7 +286,7 @@ export function OwnerMarketingSection({
         <div className="panel-collapse-body gap-8">
           <div className="grid gap-5">
             <div>
-              <p className="panel-eyebrow text-accent">QR-код меню</p>
+              <p className="panel-eyebrow text-accent">Материалы для приложения</p>
               <p className="mt-2 text-sm leading-6 text-muted">
                 Рекламный макет с QR-кодом на публичную страницу заведения. Настройки хранятся только
                 в этом сеансе и не сохраняются в базу.
@@ -541,120 +419,7 @@ export function OwnerMarketingSection({
             ) : null}
           </div>
 
-          <div className="grid gap-5 border-t border-line pt-6">
-            <div>
-              <p className="panel-eyebrow text-accent">
-                QR-код для отзывов
-              </p>
-              <p className="mt-2 text-sm leading-6 text-muted">
-                Компактный макет со ссылкой на отзывы в 2ГИС или Яндекс Картах. Ссылка хранится только
-                в этом сеансе.
-              </p>
-            </div>
-
-            <label className="grid gap-2 text-sm">
-              <span className="text-muted">Ссылка на отзывы</span>
-              <input
-                value={reviewRaw}
-                onChange={(event) => {
-                  setReviewRaw(event.target.value);
-                  setReviewNotice(null);
-                }}
-                placeholder="https://2gis.ru/... или https://yandex.ru/maps/..."
-                className="panel-field"
-              />
-            </label>
-
-            {reviewRaw.trim() ? (
-              reviewLink ? (
-                <p className="text-sm text-accent" role="status">
-                  Площадка: {reviewLink.label}
-                </p>
-              ) : (
-                <p className="text-sm panel-danger-text" role="alert">
-                  {reviewParsed.ok ? "" : reviewParsed.message}
-                </p>
-              )
-            ) : null}
-
-            {reviewLink ? (
-              <>
-                <p className="break-all text-sm text-muted">
-                  QR ведёт на:{" "}
-                  <a
-                    href={reviewLink.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-accent underline"
-                  >
-                    {reviewLink.url}
-                  </a>
-                </p>
-
-                <div>
-                  <p className="panel-eyebrow text-accent">
-                    Предпросмотр
-                  </p>
-                  <div className="mt-3 overflow-x-auto rounded-2xl border border-line bg-background p-3">
-                    <PreviewFrame width={REVIEW_WIDTH} height={REVIEW_HEIGHT} maxPreview={300}>
-                      <ReviewFlyerCanvas
-                        ref={reviewFlyerRef}
-                        platform={reviewLink.platform}
-                        platformLabel={reviewLink.label}
-                        venueName={venueName}
-                        cta={reviewLink.cta}
-                        qrDataUrl={reviewQrDataUrl}
-                      />
-                    </PreviewFrame>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                  <button
-                    type="button"
-                    disabled={Boolean(reviewBusy) || !reviewQrDataUrl}
-                    onClick={() => void exportReviewFlyerPng()}
-                    className="panel-btn panel-btn-primary"
-                  >
-                    {reviewBusy === "png" ? "Готовим PNG…" : "Скачать макет PNG"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(reviewBusy) || !reviewQrDataUrl}
-                    onClick={() => void exportReviewFlyerPdf()}
-                    className="panel-btn panel-btn-ghost"
-                  >
-                    {reviewBusy === "pdf" ? "Готовим PDF…" : "Скачать макет PDF"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(reviewBusy) || !reviewQrDataUrl}
-                    onClick={() => void exportReviewQrPng()}
-                    className="panel-btn panel-btn-ghost"
-                  >
-                    {reviewBusy === "qr-png" ? "…" : "QR PNG"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(reviewBusy) || !reviewQrSvg}
-                    onClick={() => void exportReviewQrSvg()}
-                    className="panel-btn panel-btn-ghost"
-                  >
-                    {reviewBusy === "qr-svg" ? "…" : "QR SVG"}
-                  </button>
-                </div>
-              </>
-            ) : null}
-
-            {reviewNotice ? (
-              <p
-                className={`text-sm ${reviewNotice.tone === "error" ? "panel-danger-text" : "text-accent"}`}
-                role={reviewNotice.tone === "error" ? "alert" : "status"}
-              >
-                {reviewNotice.text}
-              </p>
-            ) : null}
-          </div>
+          <OwnerYandexReviewCards venueName={venueName} slug={slug} />
         </div>
       ) : null}
     </section>
@@ -838,140 +603,6 @@ const FlyerCanvas = forwardRef<
         ) : (
           <div style={{ marginTop: "auto", height: 1 }} />
         )}
-      </div>
-    </div>
-  );
-});
-
-const ReviewFlyerCanvas = forwardRef<
-  HTMLDivElement,
-  {
-    platform: ReviewPlatform;
-    platformLabel: string;
-    venueName: string;
-    cta: string;
-    qrDataUrl: string;
-  }
->(function ReviewFlyerCanvas({ platform, platformLabel, venueName, cta, qrDataUrl }, ref) {
-  const style = reviewPlatformStyle(platform);
-  return (
-    <div
-      ref={ref}
-      className="box-border flex flex-col overflow-hidden"
-      style={{
-        width: REVIEW_WIDTH,
-        height: REVIEW_HEIGHT,
-        background: "#FFFFFF",
-        color: style.foreground,
-      }}
-    >
-      <div
-        style={{
-          flex: 1,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: "72px 64px",
-          boxSizing: "border-box",
-          textAlign: "center",
-          gap: 32,
-        }}
-      >
-        <div
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "18px 22px",
-            borderRadius: 28,
-            background: style.accentSoft,
-            border: `1px solid ${style.accent}`,
-          }}
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={style.emblemSrc}
-            alt={style.emblemAlt}
-            width={style.emblemWidth}
-            height={style.emblemHeight}
-            style={{
-              width: style.emblemWidth,
-              height: style.emblemHeight,
-              objectFit: "contain",
-              display: "block",
-            }}
-          />
-        </div>
-
-        <p
-          style={{
-            margin: 0,
-            fontSize: 26,
-            fontWeight: 700,
-            letterSpacing: "0.04em",
-            color: style.muted,
-          }}
-        >
-          {platformLabel}
-        </p>
-
-        <h1
-          style={{
-            margin: 0,
-            fontSize: 56,
-            lineHeight: 1.15,
-            fontWeight: 800,
-            maxWidth: 880,
-            color: "#1A1A1A",
-          }}
-        >
-          {venueName.trim() || "Заведение"}
-        </h1>
-
-        <div
-          style={{
-            width: 460,
-            height: 460,
-            borderRadius: 36,
-            background: "#FFFFFF",
-            display: "grid",
-            placeItems: "center",
-            padding: 28,
-            boxSizing: "border-box",
-            border: "1px solid #E8E8E8",
-          }}
-        >
-          {qrDataUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={qrDataUrl}
-              alt="QR-код для отзывов"
-              width={404}
-              height={404}
-              style={{ display: "block" }}
-            />
-          ) : (
-            <span style={{ color: "#888", fontSize: 24 }}>QR</span>
-          )}
-        </div>
-
-        <p
-          style={{
-            margin: 0,
-            fontSize: 36,
-            lineHeight: 1.3,
-            fontWeight: 700,
-            maxWidth: 860,
-            color: "#1A1A1A",
-          }}
-        >
-          {cta}
-        </p>
-
-        <p style={{ margin: 0, fontSize: 24, color: style.muted }}>
-          Наведите камеру телефона на код
-        </p>
       </div>
     </div>
   );

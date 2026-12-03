@@ -214,48 +214,39 @@ export function OwnerTelegramNotifications({
   }, [pendingLink, remainingSeconds]);
 
   return (
-    <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+    <section className="panel-card panel-card-flush mt-6">
       <button
         type="button"
         onClick={toggleCollapsed}
         aria-expanded={ready ? !collapsed : false}
         aria-controls="owner-telegram-panel"
-        className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+        className="panel-collapse-trigger"
       >
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm font-medium">Уведомления в Telegram</span>
-          {!collapsed ? (
-            <span className="mt-1 block text-sm text-muted">
-              Подключение бота, чтобы вы получали уведомления о новых заказах. Не связано с кнопками
-              «Связаться с кассиром» у гостя (они в «Способах оплаты»).
-            </span>
-          ) : null}
-        </span>
-        <span
-          className={`grid size-8 shrink-0 place-items-center rounded-full border border-line text-muted transition-transform ${
-            collapsed ? "" : "rotate-180"
-          }`}
-          aria-hidden="true"
-        >
-          <ChevronDown className="size-4" strokeWidth={1.75} />
-        </span>
+        <span className="panel-section-title">Уведомления в Telegram</span>
+        <ChevronDown
+          className={`size-5 shrink-0 text-muted transition-transform ${collapsed ? "" : "rotate-180"}`}
+        />
       </button>
 
       {!collapsed ? (
-        <div id="owner-telegram-panel" className="grid gap-4 border-t border-line px-4 py-5">
+        <div id="owner-telegram-panel" className="panel-collapse-body">
+          <p className="panel-muted">
+            Подключение бота, чтобы вы получали уведомления о новых заказах. Не связано с кнопками
+            «Связаться с кассиром» у гостя (они в «Способах оплаты»).
+          </p>
           {error ? (
-            <p className="text-sm text-[#e2b2a2]" role="alert">
+            <p className="panel-danger-text text-sm leading-6" role="alert">
               {error}
             </p>
           ) : null}
           {notice ? (
-            <p className="text-sm text-accent" role="status">
+            <p className="panel-ok-text text-sm leading-6" role="status">
               {notice}
             </p>
           ) : null}
 
-          <div className="rounded-2xl border border-line bg-background px-4 py-4">
-            <p className="text-sm leading-6 text-muted">
+          <div className="panel-nested">
+            <p className="panel-muted">
               Нажмите «Подключить Telegram», откройте ссылку в приложении и нажмите{" "}
               <span className="text-foreground">Start</span> у бота. Ссылка одноразовая и действует
               ограниченное время.
@@ -271,7 +262,7 @@ export function OwnerTelegramNotifications({
                     href={pendingLink.deepLink}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-line px-4 text-sm"
+                    className="panel-btn panel-btn-ghost gap-2"
                   >
                     <ExternalLink className="size-4" aria-hidden="true" strokeWidth={1.75} />
                     Открыть Telegram
@@ -279,7 +270,7 @@ export function OwnerTelegramNotifications({
                   <button
                     type="button"
                     onClick={() => void copyLink()}
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-line px-4 text-sm text-foreground"
+                    className="panel-btn panel-btn-ghost gap-2"
                   >
                     <Copy className="size-4" aria-hidden="true" strokeWidth={1.75} />
                     Скопировать ссылку
@@ -298,7 +289,7 @@ export function OwnerTelegramNotifications({
                 type="button"
                 onClick={() => void createLink()}
                 disabled={creating}
-                className="mt-4 inline-flex h-11 w-full items-center justify-center rounded-full border border-line px-4 text-sm disabled:opacity-60 sm:w-auto"
+                className="panel-btn panel-btn-ghost mt-4 w-full sm:w-auto"
               >
                 {creating ? "Создаём ссылку…" : "Подключить Telegram"}
               </button>
@@ -307,7 +298,7 @@ export function OwnerTelegramNotifications({
 
           <div>
             <div className="flex items-center justify-between gap-3">
-              <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">
+              <p className="panel-eyebrow text-accent">
                 Подключённые чаты
               </p>
               <button
@@ -342,7 +333,7 @@ export function OwnerTelegramNotifications({
                       type="button"
                       disabled={disconnectingId === recipient.id}
                       onClick={() => void disconnect(recipient.id)}
-                      className="inline-flex h-10 shrink-0 items-center justify-center rounded-full border border-line px-4 text-sm text-foreground disabled:opacity-60"
+                      className="panel-btn panel-btn-ghost shrink-0"
                     >
                       {disconnectingId === recipient.id ? "Отключаем…" : "Отключить"}
                     </button>

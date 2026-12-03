@@ -26,7 +26,7 @@ export const metadata: Metadata = {
 
 export default function SuperadminPage() {
   return (
-    <div className="home">
+    <div className="home panel">
       <SiteShell bare>
         <SuperadminGate />
       </SiteShell>

@@ -1,3 +1,4 @@
+import { resolveGuestClientIp } from "@/lib/guest-order-client-ip";
 import { placeGuestOrder } from "@/lib/place-guest-order";
 
 type Body = {
@@ -9,7 +10,9 @@ type Body = {
   comment?: unknown;
   paymentMethod?: unknown;
   items?: unknown;
-  turnstileToken?: unknown;
+  website?: unknown;
+  formOpenedAt?: unknown;
+  formOpenedSig?: unknown;
 };
 
 export async function POST(request: Request, context: { params: Promise<{ slug: string }> }) {
@@ -31,6 +34,8 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     };
   });
 
+  const ip = resolveGuestClientIp(request);
+
   const result = await placeGuestOrder({
     slug,
     idempotencyKey: typeof body.idempotencyKey === "string" ? body.idempotencyKey : "",
@@ -47,7 +52,10 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
           ? null
           : "",
     items,
-    turnstileToken: typeof body.turnstileToken === "string" ? body.turnstileToken : "",
+    website: typeof body.website === "string" ? body.website : "",
+    formOpenedAt: typeof body.formOpenedAt === "number" ? body.formOpenedAt : null,
+    formOpenedSig: typeof body.formOpenedSig === "string" ? body.formOpenedSig : "",
+    clientIp: ip.available ? ip.ip : null,
   });
 
   if (!result.ok) {

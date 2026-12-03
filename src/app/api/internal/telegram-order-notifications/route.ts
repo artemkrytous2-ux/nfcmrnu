@@ -3,7 +3,8 @@ import { createServiceRoleClient } from "@/lib/supabase-service-role";
 import { processTelegramOrderNotificationJobs } from "@/lib/telegram-order-notifications";
 
 /**
- * Cron/internal worker for Telegram order notification outbox.
+ * Outbox worker for Telegram order notifications.
+ * Triggered by: (1) pg_net kick right after enqueue, (2) backup Cron every 5 minutes.
  * Auth: Bearer or X-NFCMENU-Cron-Secret matching TELEGRAM_ORDER_NOTIFY_CRON_SECRET.
  * Never logs order PII or Bot API URLs.
  */

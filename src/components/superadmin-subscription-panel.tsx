@@ -158,7 +158,7 @@ export function SuperadminSubscriptionPanel({
       </button>
 
       {open ? (
-        <div className="mt-3 rounded-2xl border border-line bg-background p-4">
+        <div className="panel-nested mt-3">
           <p className="text-sm text-muted">{businessName}</p>
           {subscription ? (
             <p className="mt-2 text-[15px] leading-6">
@@ -180,7 +180,7 @@ export function SuperadminSubscriptionPanel({
               <select
                 value={action}
                 onChange={(event) => setAction(event.target.value as typeof action)}
-                className="h-11 rounded-2xl border border-line bg-card px-3 text-[15px]"
+                className="panel-field"
               >
                 <option value="assign">Назначить новую</option>
                 <option value="extend">Продлить</option>
@@ -194,7 +194,7 @@ export function SuperadminSubscriptionPanel({
                 <select
                   value={planCode}
                   onChange={(event) => setPlanCode(event.target.value as typeof planCode)}
-                  className="h-11 rounded-2xl border border-line bg-card px-3 text-[15px]"
+                  className="panel-field"
                 >
                   <option value="month_990">1 месяц · 990 ₽</option>
                   <option value="months6_5490">6 месяцев · 5 490 ₽</option>
@@ -207,7 +207,7 @@ export function SuperadminSubscriptionPanel({
                   type="datetime-local"
                   value={endsAt}
                   onChange={(event) => setEndsAt(event.target.value)}
-                  className="h-11 rounded-2xl border border-line bg-card px-3 text-[15px]"
+                  className="panel-field"
                   required
                 />
               </label>
@@ -219,7 +219,7 @@ export function SuperadminSubscriptionPanel({
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
                 maxLength={500}
-                className="h-11 rounded-2xl border border-line bg-card px-3 text-[15px]"
+                className="panel-field"
               />
             </label>
 
@@ -239,7 +239,7 @@ export function SuperadminSubscriptionPanel({
               disabled={
                 pending || (action === "extend" && !subscription?.endsAt)
               }
-              className="h-11 rounded-full bg-accent px-4 text-sm font-medium text-[#062117] disabled:opacity-60"
+              className="panel-btn panel-btn-primary"
             >
               {pending
                 ? action === "extend"
@@ -252,7 +252,7 @@ export function SuperadminSubscriptionPanel({
           </form>
 
           <div className="mt-5">
-            <h4 className="text-[13px] font-semibold tracking-[0.04em] text-muted uppercase">История</h4>
+            <h4 className="panel-eyebrow">История</h4>
             {events.length === 0 ? (
               <p className="mt-2 text-sm text-muted">Пока нет записей.</p>
             ) : (

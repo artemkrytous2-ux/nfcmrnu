@@ -1,3 +1,4 @@
+import { guestClientIpSoftKey } from "@/lib/guest-order-client-ip";
 import { getGuestOrderStatus } from "@/lib/guest-order-status";
 
 type Body = {
@@ -28,14 +29,11 @@ export async function POST(
   const idempotencyKey = typeof body.idempotencyKey === "string" ? body.idempotencyKey : "";
   body = {};
 
-  const forwarded = request.headers.get("x-forwarded-for");
-  const rateHint = forwarded?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || "";
-
   const result = await getGuestOrderStatus({
     slug,
     orderId,
     idempotencyKey,
-    rateKey: rateHint,
+    rateKey: guestClientIpSoftKey(request),
   });
 
   if (!result.ok) {

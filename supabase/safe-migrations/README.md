@@ -53,6 +53,8 @@
 66-place-order-decouple-client-messengers.sql
                                          ← orders.channel + none; place_order без
                                            гейта telegram_enabled/max_enabled
+67-telegram-order-notify-event-kick.sql  ← pg_net kick после enqueue + cleanup outbox
+                                           (после 59; Cron вручную → */5 * * * *)
 ```
 
 ## Порядок запуска
@@ -69,7 +71,8 @@
 | 8 | `56-service-role-guest-order-select.sql` | Если API заказов даёт 503 / 42501 permission denied на `businesses` для service_role. |
 | 9 | `60` → `61` → `62` → `63` → `64` → `65` | Платежи: settings → order_payments → providers → Robokassa InvId → guest payment_method + cashier RPC → реквизиты перевода. Только по порядку; не включать `online_enabled` этим SQL. |
 | 10 | `66-place-order-decouple-client-messengers.sql` | После 55/64: заказ без зависимости от клиентских telegram/max; channel=`none` допустим. Не трогает 65. |
-| 11 | Повтор `00-preflight.sql` | Контроль: критичных MISSING не должно остаться. |
+| 11 | `67-telegram-order-notify-event-kick.sql` | После 59 (+ pg_net/vault как у Cron): мгновенный kick worker после enqueue; cleanup sent/failed. Затем вручную Cron → `*/5 * * * *`. |
+| 12 | Повтор `00-preflight.sql` | Контроль: критичных MISSING не должно остаться. |
 
 ## Что сознательно НЕ входит в этот контур
 

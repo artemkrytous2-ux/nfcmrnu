@@ -1,4 +1,9 @@
 import {
+  assertGuestOrderFormTiming,
+  assertGuestOrderHoneypot,
+} from "@/lib/guest-order-form-guard";
+import {
+  guestOrderIpSlugRateBucketKey,
   guestOrderRateBucketKey,
   guestOrderRequestHash,
   guestOrderVenueRateBucketKey,
@@ -17,14 +22,16 @@ import {
 } from "@/lib/order";
 import { createServiceRoleClient } from "@/lib/supabase-service-role";
 import { PUBLIC_MENU_SLUG_PATTERN } from "@/lib/public-menu";
-import { turnstileConfigured, verifyTurnstileToken } from "@/lib/turnstile";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IDEMPOTENCY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const PHONE_RATE_MAX = 8;
 const VENUE_RATE_MAX = 40;
+const IP_SLUG_RATE_MAX = 20;
 const RATE_WINDOW_SEC = 60;
+
+const RATE_LIMIT_MESSAGE = "Слишком много запросов. Подождите минуту и попробуйте снова.";
 
 export type PlaceGuestOrderInput = {
   slug: string;
@@ -39,7 +46,16 @@ export type PlaceGuestOrderInput = {
   /** on_pickup | manual_transfer | пусто, если оба способа выключены. */
   paymentMethod?: string | null;
   items: { productId: string; quantity: number }[];
-  turnstileToken?: string;
+  /** Honeypot — must be empty. */
+  website?: string | null;
+  /** Server-minted open timestamp (ms) + HMAC; see guest-order-form-guard. */
+  formOpenedAt?: number | null;
+  formOpenedSig?: string | null;
+  /**
+   * Trusted client IP from resolveGuestClientIp only.
+   * When null/empty, IP rate limit is skipped (no fake "unknown" bucket).
+   */
+  clientIp?: string | null;
 };
 
 export type GuestOrderResult = {
@@ -165,7 +181,7 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
   };
   const requestHash = guestOrderRequestHash(hashInput);
 
-  // Replay без CAPTCHA: ключ уже есть и хэш совпадает.
+  // Replay: тот же ключ+hash → без honeypot/timing/IP и без нового rate consume в RPC.
   const existing = await lookupIdempotentOrder(admin, venue.id, idempotencyKey);
   if (existing === "missing-table") {
     return {
@@ -180,16 +196,30 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
 
   const isReplay = Boolean(existing && existing.requestHash === requestHash);
   if (!isReplay) {
-    if (!turnstileConfigured()) {
-      return {
-        ok: false,
-        status: 503,
-        message: "Проверка безопасности не настроена на сервере",
-      };
-    }
-    const captcha = await verifyTurnstileToken(input.turnstileToken ?? "");
-    if (!captcha.ok) {
-      return { ok: false, status: 403, message: captcha.message };
+    const honeypot = assertGuestOrderHoneypot(input.website);
+    if (!honeypot.ok) return honeypot;
+
+    const timing = assertGuestOrderFormTiming({
+      slug,
+      formOpenedAt: input.formOpenedAt,
+      formOpenedSig: input.formOpenedSig,
+    });
+    if (!timing.ok) return timing;
+
+    const clientIp = typeof input.clientIp === "string" ? input.clientIp.trim() : "";
+    if (clientIp) {
+      const ipAllowed = await consumeSharedRateLimit(
+        admin,
+        guestOrderIpSlugRateBucketKey(clientIp, slug),
+        IP_SLUG_RATE_MAX,
+        RATE_WINDOW_SEC,
+      );
+      if (ipAllowed === "error") {
+        return { ok: false, status: 503, message: "Сервер заказов временно недоступен" };
+      }
+      if (ipAllowed === false) {
+        return { ok: false, status: 429, message: RATE_LIMIT_MESSAGE };
+      }
     }
   }
 
@@ -274,6 +304,21 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
       replay: placed.replay,
     },
   };
+}
+
+async function consumeSharedRateLimit(
+  admin: NonNullable<ReturnType<typeof createServiceRoleClient>>,
+  bucketKey: string,
+  maxRequests: number,
+  windowSeconds: number,
+): Promise<boolean | "error"> {
+  const { data, error } = await admin.rpc("consume_guest_order_rate_limit", {
+    p_bucket_key: bucketKey,
+    p_max_requests: maxRequests,
+    p_window_seconds: windowSeconds,
+  });
+  if (error) return "error";
+  return data === true;
 }
 
 async function lookupIdempotentOrder(

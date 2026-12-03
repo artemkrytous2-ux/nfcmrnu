@@ -124,7 +124,7 @@ export function OwnerGate() {
     return (
       <div className="mx-auto w-full max-w-6xl px-5 py-10 sm:px-8">
         <div className="h-12 w-56 animate-pulse rounded-2xl bg-card" />
-        <div className="mt-6 h-40 animate-pulse rounded-3xl bg-card" />
+        <div className="mt-6 h-40 animate-pulse rounded-2xl bg-card" />
       </div>
     );
   }
@@ -132,7 +132,7 @@ export function OwnerGate() {
   if (phase === "error" && !userId) {
     return (
       <div className="mx-auto w-full max-w-md px-5 py-16 sm:px-8">
-        <section className="rounded-3xl border border-line bg-card p-6 sm:p-8">
+        <section className="panel-card mt-0">
           <p className="text-sm text-accent" role="alert">
             {gateError}
           </p>
@@ -146,11 +146,11 @@ export function OwnerGate() {
       <div className="min-h-dvh w-full">
         <AdminInstallPrompt enabled />
         <div className="flex min-h-dvh w-full items-center justify-center px-4 py-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-          <section className="w-full max-w-md rounded-3xl border border-line bg-card px-5 py-6 sm:px-8 sm:py-8">
+          <section className="panel-card mt-0 w-full max-w-md">
             <Link href="/" className="text-[15px] font-extrabold tracking-[0.04em] text-accent uppercase">
               NFCMENU
             </Link>
-            <h1 className="mt-6 text-[28px] leading-[1.05] font-extrabold tracking-[-0.03em] text-foreground">
+            <h1 className="panel-h1 mt-6">
               Вход в личный кабинет
             </h1>
             <form onSubmit={signIn} className="mt-6 grid gap-4">
@@ -213,9 +213,9 @@ export function OwnerGate() {
       )}
       {phase === "missing" ? (
         <div className="mx-auto w-full max-w-6xl px-5 pb-16 sm:px-8">
-          <section className="rounded-3xl border border-line bg-card p-6 sm:p-8">
-            <h1 className="text-[28px] leading-[1.05] font-extrabold tracking-[-0.03em]">Заведение пока не создано</h1>
-            <p className="mt-4 max-w-xl text-[15px] leading-6 text-muted">
+          <section className="panel-card mt-0">
+            <h1 className="panel-h1">Заведение пока не создано</h1>
+            <p className="panel-muted mt-2 max-w-xl">
               Аккаунт найден, но администратор NFCMENU ещё не привязал к нему заведение. Когда
               заведение появится, кабинет откроется после повторного входа.
             </p>
@@ -224,7 +224,7 @@ export function OwnerGate() {
       ) : null}
       {phase === "error" ? (
         <div className="mx-auto w-full max-w-6xl px-5 pb-16 sm:px-8">
-          <section className="rounded-3xl border border-line bg-card p-6 sm:p-8">
+          <section className="panel-card mt-0">
             <p className="text-sm text-accent" role="alert">
               {gateError}
             </p>

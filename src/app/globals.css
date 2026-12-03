@@ -594,3 +594,287 @@ html:has(.home) {
 .menu-cart-line {
   border-color: var(--menu-cart-line, rgba(255, 255, 255, 0.2));
 }
+
+/* -------------------------------------------------------------------------- */
+/* Admin / Superadmin shared panel system (.panel on page root with .home)    */
+/* -------------------------------------------------------------------------- */
+
+.panel {
+  --panel-radius: 1rem; /* 16px — единый радиус карточек */
+  --panel-pad: 1rem;
+  --panel-gap: 1rem;
+  --panel-control-h: 2.75rem; /* 44px touch target */
+  --panel-danger: #e2b2a2;
+  --panel-on-accent: #062117;
+}
+
+.panel-shell {
+  box-sizing: border-box;
+}
+
+.panel-h1 {
+  font-size: 1.75rem; /* 28px */
+  line-height: 1.05;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.panel-lead {
+  margin-top: 0.5rem;
+  font-size: 0.9375rem; /* 15px */
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.panel-eyebrow {
+  font-size: 0.75rem; /* 12px */
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.panel-section-title {
+  font-size: 0.9375rem; /* 15px */
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--foreground);
+}
+
+.panel-body {
+  font-size: 0.875rem; /* 14px */
+  line-height: 1.5;
+  color: var(--foreground);
+}
+
+.panel-muted {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.panel-label {
+  font-size: 0.875rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.panel-card {
+  margin-top: 1.5rem;
+  overflow: hidden;
+  border-radius: var(--panel-radius);
+  border: 1px solid var(--line);
+  background: var(--card);
+  padding: var(--panel-pad);
+  box-shadow: none;
+}
+
+.panel-card.panel-card-flush {
+  padding: 0;
+}
+
+.panel-card:first-child,
+.panel-shell > .panel-card:first-of-type {
+  /* keep spacing from page header via margin-top on cards */
+}
+
+.panel-nested {
+  border-radius: var(--panel-radius);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--background) 70%, transparent);
+  padding: var(--panel-pad);
+}
+
+.panel-collapse-trigger {
+  display: flex;
+  width: 100%;
+  min-height: var(--panel-control-h);
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem;
+  text-align: left;
+}
+
+.panel-collapse-body {
+  display: grid;
+  gap: 1rem;
+  border-top: 1px solid var(--line);
+  padding: 1.25rem 1rem 1rem;
+}
+
+.panel-field {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: var(--panel-control-h);
+  height: var(--panel-control-h);
+  border-radius: var(--panel-radius);
+  border: 1px solid var(--line);
+  background: var(--background);
+  padding: 0 1rem;
+  font-size: 0.875rem;
+  line-height: 1.25;
+  color: var(--foreground);
+  outline: none;
+}
+
+.panel-field:focus {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.panel-field:disabled {
+  opacity: 0.6;
+}
+
+.panel-field::placeholder {
+  color: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+
+.panel-textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 6.5rem;
+  resize: vertical;
+  border-radius: var(--panel-radius);
+  border: 1px solid var(--line);
+  background: var(--background);
+  padding: 0.75rem 1rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--foreground);
+  outline: none;
+}
+
+.panel-textarea:focus {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.panel-textarea:disabled {
+  opacity: 0.6;
+}
+
+.panel-textarea::placeholder {
+  color: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+
+.panel-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  min-height: var(--panel-control-h);
+  height: var(--panel-control-h);
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 9999px;
+  padding-inline: 1.25rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.panel-btn:disabled {
+  opacity: 0.6;
+}
+
+/*
+ * /admin only (via .panel-admin in admin/layout).
+ * Shared .panel-btn styles stay unchanged for /superadmin.
+ */
+.panel-admin button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.panel-admin button:not(:disabled) {
+  transition:
+    transform 140ms ease,
+    filter 140ms ease;
+}
+
+.panel-admin button:not(:disabled):active {
+  transform: scale(0.98);
+  filter: brightness(0.96);
+}
+
+.panel-admin button:not(:disabled):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-admin button:not(:disabled) {
+    transition: filter 140ms ease;
+  }
+
+  .panel-admin button:not(:disabled):active {
+    transform: none;
+  }
+}
+
+.panel-btn-primary {
+  background: var(--accent);
+  color: var(--panel-on-accent);
+  border: 0;
+}
+
+.panel-btn-ghost {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--foreground);
+}
+
+.panel-btn-accent-outline {
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  background: transparent;
+  color: var(--accent);
+}
+
+.panel-btn-danger {
+  color: var(--panel-danger);
+}
+
+.panel-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  padding: 0.35rem 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.panel-danger-text {
+  color: var(--panel-danger);
+}
+
+.panel-ok-text {
+  color: var(--accent);
+}
+
+@media (min-width: 640px) {
+  .panel {
+    --panel-pad: 1.25rem;
+  }
+
+  .panel-h1 {
+    font-size: 1.75rem;
+  }
+}
+
+/* Prevent accidental horizontal scroll from wide children inside panels */
+.panel .panel-shell,
+.panel .panel-card,
+.panel .panel-nested {
+  max-width: 100%;
+}
+
+.panel .panel-card,
+.panel .panel-nested,
+.panel .panel-shell {
+  overflow-wrap: anywhere;
+}

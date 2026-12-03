@@ -67,14 +67,14 @@ export function LazyOwnerMarketingSection(props: MarketingProps) {
 
   if (!armed) {
     return (
-      <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+      <section className="panel-card panel-card-flush mt-6">
         <button
           type="button"
           aria-expanded={false}
           onClick={() => setArmed(true)}
-          className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+          className="panel-collapse-trigger"
         >
-          <span className="font-medium">Маркетинг</span>
+          <span className="panel-section-title">Маркетинг</span>
           <ChevronDown className="size-5 shrink-0 text-muted" />
         </button>
       </section>
@@ -105,7 +105,7 @@ export function LazyOwnerMessages() {
 
   if (!armed) {
     return (
-      <section className="mt-6 rounded-2xl border border-line bg-card p-4 sm:p-5">
+      <section className="panel-card mt-6">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -114,15 +114,13 @@ export function LazyOwnerMessages() {
               setArmed(true);
             }}
             aria-expanded={false}
-            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+            className="flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left"
           >
             <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-line text-accent">
               <Mail className="size-4" aria-hidden="true" strokeWidth={1.75} />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block text-[15px] font-extrabold tracking-[0.04em] text-muted uppercase">
-                Сообщения
-              </span>
+              <span className="panel-eyebrow block">Сообщения</span>
             </span>
             {unreadCount > 0 ? (
               <span className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full bg-accent px-2 text-xs font-semibold text-[#062117]">
@@ -150,7 +148,7 @@ export function LazyOwnerTelegramNotifications() {
 
   if (!armed) {
     return (
-      <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+      <section className="panel-card panel-card-flush mt-6">
         <button
           type="button"
           onClick={() => {
@@ -159,17 +157,10 @@ export function LazyOwnerTelegramNotifications() {
           }}
           aria-expanded={false}
           aria-controls="owner-telegram-panel"
-          className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+          className="panel-collapse-trigger"
         >
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium">Уведомления в Telegram</span>
-          </span>
-          <span
-            className="grid size-8 shrink-0 place-items-center rounded-full border border-line text-muted"
-            aria-hidden="true"
-          >
-            <ChevronDown className="size-4" strokeWidth={1.75} />
-          </span>
+          <span className="panel-section-title">Уведомления в Telegram</span>
+          <ChevronDown className="size-5 shrink-0 text-muted" />
         </button>
       </section>
     );

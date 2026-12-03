@@ -1,12 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { MoreHorizontal } from "lucide-react";
+import { useLayoutEffect, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { AdminPanel } from "@/components/admin-panel";
 import { SuperadminMessagesPanel } from "@/components/superadmin-messages-panel";
 import { SuperadminSubscriptionPanel } from "@/components/superadmin-subscription-panel";
 import { businessKindChoices, type BusinessKind } from "@/lib/business-kind";
 import { getSupabase } from "@/lib/supabase";
+
+const BUSINESS_MENU_WIDTH_PX = 224; // w-56
+const BUSINESS_MENU_VIEWPORT_PAD = 8;
+const BUSINESS_MENU_GAP_PX = 4;
 
 type BusinessSubscriptionSummary = {
   planCode: string | null;
@@ -305,7 +310,7 @@ export function SuperadminHome() {
           <button
             type="button"
             onClick={() => setOpenedId(null)}
-            className="inline-flex h-10 items-center rounded-full border border-line px-4 text-sm text-foreground"
+            className="panel-btn panel-btn-ghost"
           >
             К списку
           </button>
@@ -316,56 +321,55 @@ export function SuperadminHome() {
   }
 
   return (
-    <div className="mx-auto grid w-full max-w-6xl gap-6 px-5 py-8 sm:px-8 sm:py-12">
+    <div className="panel-shell mx-auto grid w-full max-w-6xl gap-6 overflow-x-hidden px-4 py-6 sm:px-8 sm:py-10">
       <div>
-        <h1 className="text-[28px] leading-[1.05] font-extrabold tracking-[-0.03em]">Заведения</h1>
+        <h1 className="panel-h1">Заведения</h1>
       </div>
 
-      <section className="rounded-3xl border border-line bg-card p-6 sm:p-8">
-        <h2 className="text-xl font-extrabold tracking-[-0.03em]">Заявки на активацию</h2>
-        <p className="mt-3 max-w-xl text-[15px] leading-6 text-muted">
+      <CollapsiblePanelCard title="Заявки на активацию">
+        <p className="panel-muted max-w-xl">
           Заявки из персональной демоверсии. После ручной проверки оплаты нажмите «Подтвердить оплату и
           активировать» — демо перенесётся в кабинет клиента без повторного заполнения.
         </p>
         {activationError ? (
-          <div className="mt-4 rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3">
+          <div className="rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3">
             <p className="text-sm text-foreground" role="alert">
               {activationError}
             </p>
             <button
               type="button"
               onClick={() => void loadActivationRequests()}
-              className="mt-3 inline-flex h-10 items-center rounded-full border border-line bg-background px-4 text-sm"
+              className="panel-btn panel-btn-ghost mt-3"
             >
               Повторить загрузку
             </button>
           </div>
         ) : null}
         {activateError ? (
-          <p className="mt-4 text-sm text-accent" role="alert">
+          <p className="text-sm text-accent" role="alert">
             {activateError}
           </p>
         ) : null}
         {activateNotice ? (
-          <p className="mt-4 text-sm text-muted" role="status">
+          <p className="text-sm text-muted" role="status">
             {activateNotice}
           </p>
         ) : null}
         {!activationError && activationRequests === null ? (
-          <div className="mt-4 h-24 animate-pulse rounded-2xl bg-background" />
+          <div className="h-24 animate-pulse rounded-2xl bg-background" />
         ) : null}
         {!activationError && activationRequests && activationRequests.length === 0 ? (
-          <p className="mt-4 text-sm text-muted">Пока нет заявок.</p>
+          <p className="text-sm text-muted">Пока нет заявок.</p>
         ) : null}
         {!activationError && activationRequests && activationRequests.length > 0 ? (
-          <div className="mt-5 grid gap-3">
+          <div className="grid gap-3">
             {activationRequests.map((request) => {
               const canActivate =
                 request.status === "pending" ||
                 request.status === "failed" ||
                 request.status === "processing";
               return (
-                <article key={request.id} className="rounded-2xl border border-line bg-background px-4 py-4">
+                <article key={request.id} className="panel-nested">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="text-[15px] font-semibold text-foreground">
@@ -408,7 +412,7 @@ export function SuperadminHome() {
                       type="button"
                       disabled={activatingId !== null}
                       onClick={() => void confirmAndActivate(request)}
-                      className="mt-4 inline-flex h-11 items-center justify-center rounded-full bg-accent px-5 text-sm font-medium text-[#062117] disabled:opacity-60"
+                      className="panel-btn panel-btn-primary mt-4"
                     >
                       {activatingId === request.id
                         ? "Активируем…"
@@ -430,14 +434,13 @@ export function SuperadminHome() {
             })}
           </div>
         ) : null}
-      </section>
+      </CollapsiblePanelCard>
 
-      <section className="rounded-3xl border border-line bg-card p-6 sm:p-8">
-        <h2 className="text-xl font-extrabold tracking-[-0.03em]">Создать заведение</h2>
-        <p className="mt-3 max-w-xl text-[15px] leading-6 text-muted">
+      <CollapsiblePanelCard title="Создать заведение">
+        <p className="panel-muted max-w-xl">
           Создаётся черновик без владельца. Публичная страница при этом не открывается.
         </p>
-        <form onSubmit={createDraft} className="mt-6 grid gap-4 sm:grid-cols-2">
+        <form onSubmit={createDraft} className="grid gap-4 sm:grid-cols-2">
           <label className="grid gap-2 text-sm">
             <span className="text-muted">Название</span>
             <input
@@ -482,19 +485,19 @@ export function SuperadminHome() {
             <button
               type="submit"
               disabled={pending}
-              className="home-cta h-12 rounded-full px-5 text-sm font-medium disabled:opacity-60"
+              className="panel-btn panel-btn-primary"
             >
               {pending ? "Создаём…" : "Создать заведение"}
             </button>
           </div>
         </form>
-      </section>
+      </CollapsiblePanelCard>
 
       {businesses === null && !loadError ? (
-        <div className="h-40 animate-pulse rounded-3xl bg-card" />
+        <div className="h-40 animate-pulse rounded-2xl bg-card" />
       ) : null}
       {loadError ? (
-        <section className="rounded-3xl border border-line bg-card p-6 sm:p-8">
+        <section className="panel-card mt-0">
           <p className="text-sm text-accent" role="alert">
             {loadError}
           </p>
@@ -701,6 +704,34 @@ function isActivationRequest(value: unknown): value is ActivationRequest {
   );
 }
 
+function CollapsiblePanelCard({
+  title,
+  children,
+  eyebrow = false,
+}: {
+  title: string;
+  children: ReactNode;
+  eyebrow?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="panel-card panel-card-flush mt-0">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="panel-collapse-trigger"
+      >
+        <span className={eyebrow ? "panel-eyebrow" : "panel-section-title"}>{title}</span>
+        <ChevronDown
+          className={`size-5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+      {open ? <div className="panel-collapse-body">{children}</div> : null}
+    </section>
+  );
+}
+
 function BusinessSection({
   title,
   businesses,
@@ -731,31 +762,30 @@ function BusinessSection({
   onSubscriptionChanged?: () => void;
 }) {
   return (
-    <section className="grid gap-3">
-      <h2 className="text-[15px] font-extrabold tracking-[0.04em] text-muted uppercase">{title}</h2>
+    <CollapsiblePanelCard title={title} eyebrow>
       {businesses.length === 0 ? <p className="text-sm text-muted">Пока пусто</p> : null}
       {businesses.length > 0 ? (
-      <ul className="rounded-3xl border border-line bg-card px-4 sm:px-5">
-        {businesses.map((business) => (
-          <BusinessCard
-            key={business.id}
-            business={business}
-            action={action}
-            typedSlug={slugConfirm?.[business.id] ?? ""}
-            onSlugConfirm={onSlugConfirm}
-            onOpen={onOpen}
-            onArchive={onArchive}
-            onRestore={onRestore}
-            onRemove={onRemove}
-            onStatus={onStatus}
-            onAssignOwner={onAssignOwner}
-            onUnlinkOwner={onUnlinkOwner}
-            onSubscriptionChanged={onSubscriptionChanged}
-          />
-        ))}
-      </ul>
+        <ul className="overflow-hidden rounded-2xl border border-line bg-background px-0">
+          {businesses.map((business) => (
+            <BusinessCard
+              key={business.id}
+              business={business}
+              action={action}
+              typedSlug={slugConfirm?.[business.id] ?? ""}
+              onSlugConfirm={onSlugConfirm}
+              onOpen={onOpen}
+              onArchive={onArchive}
+              onRestore={onRestore}
+              onRemove={onRemove}
+              onStatus={onStatus}
+              onAssignOwner={onAssignOwner}
+              onUnlinkOwner={onUnlinkOwner}
+              onSubscriptionChanged={onSubscriptionChanged}
+            />
+          ))}
+        </ul>
       ) : null}
-    </section>
+    </CollapsiblePanelCard>
   );
 }
 
@@ -790,7 +820,8 @@ function BusinessCard({
   const [noteTone, setNoteTone] = useState<"muted" | "accent">("muted");
   const [menuOpen, setMenuOpen] = useState(false);
   const [panel, setPanel] = useState<"owner" | "delete" | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const menuPanelRef = useRef<HTMLDivElement>(null);
   const busy = action?.id === business.id;
   const archiving = busy && action?.kind === "archive";
   const deleting = busy && action?.kind === "delete";
@@ -825,13 +856,64 @@ function BusinessCard({
     }
   };
 
+  const closeMenu = () => {
+    setMenuOpen(false);
+  };
+
+  useLayoutEffect(() => {
+    if (!menuOpen) return;
+
+    const placeMenu = () => {
+      const button = menuButtonRef.current;
+      const menuEl = menuPanelRef.current;
+      if (!button || !menuEl) return;
+      const rect = button.getBoundingClientRect();
+      const menuHeight = menuEl.offsetHeight || 280;
+      const spaceBelow = window.innerHeight - rect.bottom - BUSINESS_MENU_GAP_PX;
+      const spaceAbove = rect.top - BUSINESS_MENU_GAP_PX;
+      const openUpward = spaceBelow < menuHeight && spaceAbove > spaceBelow;
+
+      const width = Math.min(
+        BUSINESS_MENU_WIDTH_PX,
+        Math.max(160, window.innerWidth - BUSINESS_MENU_VIEWPORT_PAD * 2),
+      );
+      let left = rect.right - width;
+      left = Math.max(
+        BUSINESS_MENU_VIEWPORT_PAD,
+        Math.min(left, window.innerWidth - width - BUSINESS_MENU_VIEWPORT_PAD),
+      );
+
+      const top = openUpward
+        ? Math.max(BUSINESS_MENU_VIEWPORT_PAD, rect.top - BUSINESS_MENU_GAP_PX - menuHeight)
+        : rect.bottom + BUSINESS_MENU_GAP_PX;
+
+      menuEl.style.top = `${top}px`;
+      menuEl.style.left = `${left}px`;
+      menuEl.style.width = `${width}px`;
+      menuEl.style.visibility = "visible";
+    };
+
+    placeMenu();
+    const raf = window.requestAnimationFrame(placeMenu);
+    window.addEventListener("resize", placeMenu);
+    window.addEventListener("scroll", placeMenu, true);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("resize", placeMenu);
+      window.removeEventListener("scroll", placeMenu, true);
+    };
+  }, [menuOpen]);
+
   useEffect(() => {
     if (!menuOpen) return;
     const close = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+      const target = event.target as Node;
+      if (menuButtonRef.current?.contains(target)) return;
+      if (menuPanelRef.current?.contains(target)) return;
+      closeMenu();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
+      if (event.key === "Escape") closeMenu();
     };
     document.addEventListener("pointerdown", close);
     document.addEventListener("keydown", onKey);
@@ -841,17 +923,88 @@ function BusinessCard({
     };
   }, [menuOpen]);
 
-  const run = (action: () => void) => {
-    setMenuOpen(false);
-    action();
+  const run = (next: () => void) => {
+    closeMenu();
+    next();
   };
+
+  const menuPortal =
+    menuOpen && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={menuPanelRef}
+            role="menu"
+            aria-label={`Действия: ${business.name}`}
+            className="fixed z-[200] max-w-[calc(100vw-1rem)] rounded-2xl border border-line bg-card p-1 shadow-[0_16px_40px_rgba(0,0,0,0.45)]"
+            style={{
+              top: 0,
+              left: 0,
+              width: BUSINESS_MENU_WIDTH_PX,
+              visibility: "hidden",
+            }}
+          >
+            <MenuItem onClick={() => run(() => onOpen(business.id))}>Открыть</MenuItem>
+            {business.hasOwner ? (
+              <MenuItem onClick={() => run(() => onOpen(business.id))}>Кабинет владельца</MenuItem>
+            ) : null}
+            <MenuItem onClick={() => run(openSite)}>Открыть сайт</MenuItem>
+            <MenuItem onClick={() => run(() => void copyLink())}>Копировать ссылку</MenuItem>
+            {onStatus && statusTarget ? (
+              <MenuItem disabled={busy} onClick={() => run(() => onStatus(business, statusTarget.status))}>
+                {savingStatus ? "Сохраняем…" : statusTarget.label}
+              </MenuItem>
+            ) : null}
+            {onArchive ? (
+              <MenuItem disabled={busy} onClick={() => run(() => onArchive(business.id))}>
+                {archiving ? "Сохраняем…" : "В архив"}
+              </MenuItem>
+            ) : null}
+            {onRestore ? (
+              <MenuItem disabled={busy} onClick={() => run(() => onRestore(business.id))}>
+                {archiving ? "Сохраняем…" : "Восстановить"}
+              </MenuItem>
+            ) : null}
+            {!business.hasOwner && onAssignOwner ? (
+              <MenuItem onClick={() => run(() => setPanel("owner"))}>Назначить владельца</MenuItem>
+            ) : null}
+            {business.hasOwner && onUnlinkOwner ? (
+              <MenuItem
+                disabled={busy}
+                onClick={() =>
+                  run(() => {
+                    void (async () => {
+                      const confirmed = window.confirm(
+                        `Отвязать владельца от «${business.name}»?\n\nАккаунт в Auth не будет удалён. Меню, фото и настройки заведения сохранятся. После этого можно назначить другого владельца.`,
+                      );
+                      if (!confirmed) return;
+                      const message = await onUnlinkOwner(business.id);
+                      if (message) {
+                        showNote(message, "accent");
+                        return;
+                      }
+                      showNote("Владелец отвязан", "muted");
+                      setPanel("owner");
+                    })();
+                  })
+                }
+              >
+                Отвязать владельца
+              </MenuItem>
+            ) : null}
+            {onRemove && onSlugConfirm ? (
+              <MenuItem onClick={() => run(() => setPanel("delete"))}>Удалить навсегда</MenuItem>
+            ) : null}
+          </div>,
+          document.body,
+        )
+      : null;
 
   return (
     <li className="border-b border-line last:border-b-0">
-      <div className="flex items-center gap-3 py-3">
+      <div className="flex items-center gap-3 py-3 pl-3">
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[15px] font-extrabold tracking-[-0.03em]">{business.name}</h3>
-          <p className="truncate text-[13px] text-muted">
+          <h3 className="panel-section-title truncate">{business.name}</h3>
+          <p className="panel-muted truncate text-sm">
             /{business.slug}
             {" · "}
             {statusLabel[business.status] ?? business.status}
@@ -862,78 +1015,26 @@ function BusinessCard({
               : " · без подписки"}
           </p>
         </div>
-        <div className="relative shrink-0" ref={menuRef}>
+        <div className="shrink-0">
           <button
+            ref={menuButtonRef}
             type="button"
             aria-label={`Действия: ${business.name}`}
             aria-expanded={menuOpen}
+            aria-haspopup="menu"
             onClick={() => setMenuOpen((open) => !open)}
             className="inline-flex size-10 items-center justify-center rounded-full text-foreground hover:bg-card"
           >
             <MoreHorizontal className="size-5" aria-hidden="true" />
           </button>
-          {menuOpen ? (
-            <div className="absolute right-0 z-30 mt-1 w-56 max-w-[calc(100vw-2rem)] rounded-2xl border border-line bg-card p-1">
-              <MenuItem onClick={() => run(() => onOpen(business.id))}>Открыть</MenuItem>
-              {business.hasOwner ? (
-                <MenuItem onClick={() => run(() => onOpen(business.id))}>Кабинет владельца</MenuItem>
-              ) : null}
-              <MenuItem onClick={() => run(openSite)}>Открыть сайт</MenuItem>
-              <MenuItem onClick={() => run(() => void copyLink())}>Копировать ссылку</MenuItem>
-              {onStatus && statusTarget ? (
-                <MenuItem disabled={busy} onClick={() => run(() => onStatus(business, statusTarget.status))}>
-                  {savingStatus ? "Сохраняем…" : statusTarget.label}
-                </MenuItem>
-              ) : null}
-              {onArchive ? (
-                <MenuItem disabled={busy} onClick={() => run(() => onArchive(business.id))}>
-                  {archiving ? "Сохраняем…" : "В архив"}
-                </MenuItem>
-              ) : null}
-              {onRestore ? (
-                <MenuItem disabled={busy} onClick={() => run(() => onRestore(business.id))}>
-                  {archiving ? "Сохраняем…" : "Восстановить"}
-                </MenuItem>
-              ) : null}
-              {!business.hasOwner && onAssignOwner ? (
-                <MenuItem onClick={() => run(() => setPanel("owner"))}>Назначить владельца</MenuItem>
-              ) : null}
-              {business.hasOwner && onUnlinkOwner ? (
-                <MenuItem
-                  disabled={busy}
-                  onClick={() =>
-                    run(() => {
-                      void (async () => {
-                        const confirmed = window.confirm(
-                          `Отвязать владельца от «${business.name}»?\n\nАккаунт в Auth не будет удалён. Меню, фото и настройки заведения сохранятся. После этого можно назначить другого владельца.`,
-                        );
-                        if (!confirmed) return;
-                        const message = await onUnlinkOwner(business.id);
-                        if (message) {
-                          showNote(message, "accent");
-                          return;
-                        }
-                        showNote("Владелец отвязан", "muted");
-                        setPanel("owner");
-                      })();
-                    })
-                  }
-                >
-                  Отвязать владельца
-                </MenuItem>
-              ) : null}
-              {onRemove && onSlugConfirm ? (
-                <MenuItem onClick={() => run(() => setPanel("delete"))}>Удалить навсегда</MenuItem>
-              ) : null}
-            </div>
-          ) : null}
+          {menuPortal}
         </div>
       </div>
       {business.isBlocked && !business.isArchived ? (
-        <p className="pb-3 text-[13px] text-accent">Заблокированное заведение нельзя активировать.</p>
+        <p className="pb-3 pl-3 text-sm text-accent">Заблокированное заведение нельзя активировать.</p>
       ) : null}
       {note ? (
-        <p className={`pb-3 text-[13px] ${noteTone === "accent" ? "text-accent" : "text-muted"}`} role="status">
+        <p className={`pb-3 pl-3 text-sm ${noteTone === "accent" ? "text-accent" : "text-muted"}`} role="status">
           {note}
         </p>
       ) : null}
@@ -1068,7 +1169,7 @@ function OwnerAssignForm({
         <button
           type="submit"
           disabled={busy}
-          className="home-cta h-12 rounded-full px-5 text-sm font-medium disabled:opacity-60"
+          className="panel-btn panel-btn-primary"
         >
           {busy ? "Назначаем…" : "Назначить владельца"}
         </button>
@@ -1085,5 +1186,4 @@ function OwnerAssignForm({
   );
 }
 
-const fieldClass =
-  "h-12 w-full rounded-2xl border border-line bg-background px-4 text-sm text-foreground outline-none placeholder:text-muted/70 focus:border-accent/60";
+const fieldClass = "panel-field";

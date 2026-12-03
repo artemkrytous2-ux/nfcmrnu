@@ -1,13 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Minus, Plus } from "lucide-react";
 import { formatPrice, type Dish, type Venue } from "@/lib/menu";
-import {
-  TurnstileWidget,
-  resetTurnstile,
-  type TurnstileWidgetStatus,
-} from "@/components/turnstile-widget";
 import {
   availableChannels,
   buildOrderMessage,
@@ -41,7 +36,6 @@ import {
   type GuestOrderStatus,
 } from "@/lib/guest-order-session";
 
-const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() || "";
 const STATUS_POLL_MS = 4000;
 
 const pickupOptions: { id: Pickup; label: string }[] = [
@@ -87,6 +81,8 @@ export function OrderCart({
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [comment, setComment] = useState("");
+  /** Honeypot — must stay empty for real guests. */
+  const [website, setWebsite] = useState("");
   const [paymentMethodChoice, setPaymentMethodChoice] = useState<GuestPaymentMethod | "">("");
   const venuePaymentSeed = useMemo<GuestPaymentOptions>(
     () => ({
@@ -109,62 +105,15 @@ export function OrderCart({
     placedFromSession(slug, venue),
   );
   const [barHidden, setBarHidden] = useState(false);
-  const [turnstileToken, setTurnstileToken] = useState("");
-  /** Mount Turnstile only after the guest moves toward checkout — not on menu open. */
-  const [turnstileArmed, setTurnstileArmed] = useState(false);
-  const [turnstileStatus, setTurnstileStatus] = useState<TurnstileWidgetStatus | "idle">("idle");
-  const [turnstileRetry, setTurnstileRetry] = useState(0);
   const [copyNotice, setCopyNotice] = useState("");
+  /** True once guest engages checkout (form ticket / focus) — defers transfer fetch. */
+  const [checkoutActive, setCheckoutActive] = useState(false);
   const idempotencyKeyRef = useRef<string | null>(null);
   const statusInFlightRef = useRef(false);
   const placedRef = useRef<PlacedOrderInfo | null>(null);
-  const turnstileTokenRef = useRef("");
-  const turnstileArmedRef = useRef(false);
-  const turnstileStatusRef = useRef<TurnstileWidgetStatus | "idle">("idle");
-  const turnstileWaitersRef = useRef<Array<(token: string) => void>>([]);
-
-  const publishTurnstileToken = useCallback((token: string) => {
-    turnstileTokenRef.current = token;
-    setTurnstileToken(token);
-    if (!token) return;
-    const waiters = turnstileWaitersRef.current;
-    turnstileWaitersRef.current = [];
-    for (const resolve of waiters) resolve(token);
-  }, []);
-
-  const setTurnstileWidgetStatus = useCallback((status: TurnstileWidgetStatus | "idle") => {
-    turnstileStatusRef.current = status;
-    setTurnstileStatus(status);
-  }, []);
-
-  const armTurnstile = useCallback(() => {
-    if (!TURNSTILE_SITE_KEY || turnstileArmedRef.current) return;
-    turnstileArmedRef.current = true;
-    setTurnstileArmed(true);
-    if (turnstileStatusRef.current === "idle") {
-      turnstileStatusRef.current = "loading";
-      setTurnstileStatus("loading");
-    }
-  }, []);
-
-  const waitForTurnstileToken = useCallback((timeoutMs: number) => {
-    if (turnstileTokenRef.current.trim()) {
-      return Promise.resolve(turnstileTokenRef.current.trim());
-    }
-    return new Promise<string>((resolve) => {
-      let settled = false;
-      const finish = (token: string) => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timer);
-        turnstileWaitersRef.current = turnstileWaitersRef.current.filter((item) => item !== onToken);
-        resolve(token);
-      };
-      const onToken = (token: string) => finish(token.trim());
-      turnstileWaitersRef.current.push(onToken);
-      const timer = window.setTimeout(() => finish(""), timeoutMs);
-    });
-  }, []);
+  const formOpenedAtRef = useRef<number | null>(null);
+  const formOpenedSigRef = useRef("");
+  const formTicketInFlightRef = useRef(false);
 
   if (paymentOptionsSeed !== venuePaymentSeed) {
     setPaymentOptionsSeed(venuePaymentSeed);
@@ -293,7 +242,7 @@ export function OrderCart({
   const shouldFetchTransferDetails =
     placed?.paymentMethod === "manual_transfer" ||
     paymentMethodChoice === "manual_transfer" ||
-    (paymentMethod === "manual_transfer" && turnstileArmed);
+    (paymentMethod === "manual_transfer" && checkoutActive);
 
   useEffect(() => {
     if (!shouldFetchTransferDetails) return;
@@ -378,23 +327,57 @@ export function OrderCart({
     return () => observer.disconnect();
   }, []);
 
-  // Arm Turnstile when the guest actually reaches the checkout block with items in the cart.
+  // Server-minted formOpenedAt (+ HMAC) so clients cannot forge an old timestamp.
   useEffect(() => {
-    if (!TURNSTILE_SITE_KEY || turnstileArmed || count <= 0) return;
+    if (count <= 0 || formOpenedAtRef.current !== null || formTicketInFlightRef.current) return;
+    let cancelled = false;
+    formTicketInFlightRef.current = true;
+    void (async () => {
+      try {
+        const response = await fetch(`/api/m/${encodeURIComponent(slug)}/order-form`, {
+          method: "GET",
+          cache: "no-store",
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          ok?: boolean;
+          formOpenedAt?: number;
+          formOpenedSig?: string;
+        } | null;
+        if (cancelled || !response.ok || !payload?.ok || typeof payload.formOpenedAt !== "number") {
+          return;
+        }
+        formOpenedAtRef.current = payload.formOpenedAt;
+        formOpenedSigRef.current =
+          typeof payload.formOpenedSig === "string" ? payload.formOpenedSig : "";
+        setCheckoutActive(true);
+      } catch {
+        // Submit will fail closed on missing formOpenedAt.
+      } finally {
+        formTicketInFlightRef.current = false;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [count, slug]);
+
+  // Mark checkout active when the guest scrolls to the order block (transfer details deferral).
+  useEffect(() => {
+    if (checkoutActive || count <= 0) return;
     const target = document.getElementById("order");
     if (!target) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting) armTurnstile();
+        if (entry.isIntersecting) setCheckoutActive(true);
       },
       { threshold: 0.2 },
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [turnstileArmed, count, armTurnstile]);
+  }, [checkoutActive, count]);
 
   const showOrder = () => {
-    armTurnstile();
+    setCheckoutActive(true);
     document.getElementById("order")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
@@ -425,28 +408,15 @@ export function OrderCart({
       idempotencyKeyRef.current = newGuestOrderIdempotencyKey();
     }
 
+    if (formOpenedAtRef.current === null) {
+      setError("Подождите секунду и отправьте заказ снова");
+      return;
+    }
+
     setError("");
     setPending(true);
 
     try {
-      let tokenForRequest = turnstileTokenRef.current.trim();
-      if (TURNSTILE_SITE_KEY) {
-        armTurnstile();
-        if (!tokenForRequest) {
-          setError("Защита загружается — отправка начнётся сразу после проверки…");
-          tokenForRequest = await waitForTurnstileToken(25_000);
-          if (!tokenForRequest) {
-            setError(
-              turnstileStatusRef.current === "error"
-                ? "Не удалось загрузить защиту. Нажмите «Повторить проверку» и отправьте заказ снова."
-                : "Подтвердите, что вы не робот",
-            );
-            return;
-          }
-          setError("");
-        }
-      }
-
       const response = await fetch(`/api/m/${encodeURIComponent(slug)}/orders`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -459,8 +429,9 @@ export function OrderCart({
           comment,
           paymentMethod: paymentMethods.length > 0 ? paymentMethod : null,
           items: lines.map((line) => ({ productId: line.id, quantity: line.quantity })),
-          // Для replay сервер сам пропустит CAPTCHA; токен нужен только новому create.
-          turnstileToken: tokenForRequest,
+          website,
+          formOpenedAt: formOpenedAtRef.current,
+          formOpenedSig: formOpenedSigRef.current,
         }),
       });
 
@@ -480,23 +451,12 @@ export function OrderCart({
 
       if (response.status === 409) {
         idempotencyKeyRef.current = null;
-        publishTurnstileToken("");
-        resetTurnstile();
         setError(payload?.message?.trim() || "Измените заказ и отправьте снова.");
         return;
       }
 
       if (response.status === 429) {
-        publishTurnstileToken("");
-        resetTurnstile();
         setError(payload?.message?.trim() || "Слишком много запросов. Подождите минуту.");
-        return;
-      }
-
-      if (response.status === 403) {
-        publishTurnstileToken("");
-        resetTurnstile();
-        setError(payload?.message?.trim() || "Подтвердите, что вы не робот");
         return;
       }
 
@@ -510,9 +470,7 @@ export function OrderCart({
         !usedIdempotencyKey ||
         typeof payload.total !== "number"
       ) {
-        // Сетевой повтор с тем же ключом безопасен; CAPTCHA на replay не нужна.
-        publishTurnstileToken("");
-        resetTurnstile();
+        // Сетевой повтор с тем же ключом безопасен (server-side replay).
         setError(payload?.message?.trim() || "Не удалось сохранить заказ. Попробуйте ещё раз.");
         return;
       }
@@ -582,7 +540,6 @@ export function OrderCart({
         contactChannel,
       });
       setCopyNotice("");
-      publishTurnstileToken("");
       onClear();
     } catch {
       setError("Нет связи с сервером. Проверьте интернет и нажмите ещё раз — заказ не продублируется.");
@@ -595,8 +552,8 @@ export function OrderCart({
     <>
       <section
         id="order"
-        className="mt-8 scroll-mt-4 rounded-[22px] bg-card p-4"
-        onFocusCapture={armTurnstile}
+        className="relative mt-8 scroll-mt-4 rounded-[22px] bg-card p-4"
+        onFocusCapture={() => setCheckoutActive(true)}
       >
         <h2 className="text-[17px] font-medium">Ваш заказ</h2>
 
@@ -684,6 +641,24 @@ export function OrderCart({
           />
         </label>
 
+        {/* Honeypot for simple bots — hidden from guests, must stay empty. */}
+        <div
+          aria-hidden="true"
+          className="absolute -left-[10000px] top-auto h-0 w-0 overflow-hidden"
+        >
+          <label>
+            Website
+            <input
+              type="text"
+              name="website"
+              tabIndex={-1}
+              autoComplete="off"
+              value={website}
+              onChange={(event) => setWebsite(event.target.value)}
+            />
+          </label>
+        </div>
+
         {paymentMethods.length > 0 ? (
           <div className="mt-5">
             <p className="text-sm">Способ оплаты</p>
@@ -701,44 +676,6 @@ export function OrderCart({
             </div>
           </div>
         ) : null}
-
-        {TURNSTILE_SITE_KEY ? (
-          turnstileArmed ? (
-            <div>
-              <TurnstileWidget
-                key={turnstileRetry}
-                siteKey={TURNSTILE_SITE_KEY}
-                onToken={publishTurnstileToken}
-                onStatus={setTurnstileWidgetStatus}
-              />
-              {turnstileStatus === "loading" || (turnstileStatus === "ready" && !turnstileToken) ? (
-                <p className="mt-2 text-sm leading-6 text-muted">Загружаем защиту от роботов…</p>
-              ) : null}
-              {turnstileStatus === "error" ? (
-                <div className="mt-2 flex flex-wrap items-center gap-3">
-                  <p className="text-sm leading-6 text-muted">
-                    Не удалось загрузить защиту. Проверьте интернет и попробуйте снова.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      publishTurnstileToken("");
-                      setTurnstileWidgetStatus("loading");
-                      setTurnstileRetry((current) => current + 1);
-                    }}
-                    className="h-10 rounded-full border border-line px-4 text-sm"
-                  >
-                    Повторить проверку
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          ) : null
-        ) : (
-          <p className="mt-4 text-sm leading-6 text-muted">
-            Защита оформления заказа ещё не настроена. Заказ временно может быть недоступен.
-          </p>
-        )}
 
         {error ? <p className="menu-danger mt-4 text-sm">{error}</p> : null}
         <button
@@ -816,12 +753,13 @@ export function OrderCart({
                 onClick={() => {
                   clearGuestOrderSession(slug, placed.orderId);
                   idempotencyKeyRef.current = null;
+                  formOpenedAtRef.current = null;
+                  formOpenedSigRef.current = "";
                   setPlaced(null);
                   setComment("");
+                  setWebsite("");
                   setError("");
                   setCopyNotice("");
-                  publishTurnstileToken("");
-                  resetTurnstile();
                 }}
                 className="h-11 rounded-full border border-line px-4 text-sm"
               >

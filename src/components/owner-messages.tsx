@@ -101,7 +101,7 @@ export function OwnerMessages({
   };
 
   return (
-    <section className="mt-6 rounded-2xl border border-line bg-card p-4 sm:p-5">
+    <section className="panel-card mt-6">
       <div className="flex items-center gap-3">
         <button
           type="button"
@@ -114,7 +114,7 @@ export function OwnerMessages({
             <Mail className="size-4" aria-hidden="true" strokeWidth={1.75} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-[15px] font-extrabold tracking-[0.04em] text-muted uppercase">
+            <span className="panel-eyebrow">
               Сообщения
             </span>
             {!collapsed ? (

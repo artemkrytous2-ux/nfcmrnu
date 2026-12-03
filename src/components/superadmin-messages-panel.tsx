@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
+import { ChevronDown } from "lucide-react";
 
 type BusinessOption = { id: string; name: string; slug: string };
 
@@ -13,6 +14,7 @@ type Props = {
 };
 
 export function SuperadminMessagesPanel({ businesses, authorized }: Props) {
+  const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [mode, setMode] = useState<"one" | "all">("one");
@@ -20,10 +22,7 @@ export function SuperadminMessagesPanel({ businesses, authorized }: Props) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-
-  useEffect(() => {
-    if (!businessId && businesses[0]?.id) setBusinessId(businesses[0].id);
-  }, [businesses, businessId]);
+  const selectedBusinessId = businessId || businesses[0]?.id || "";
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -37,7 +36,7 @@ export function SuperadminMessagesPanel({ businesses, authorized }: Props) {
         title,
         body,
         toAll: mode === "all",
-        businessId: mode === "one" ? businessId : undefined,
+        businessId: mode === "one" ? selectedBusinessId : undefined,
       }),
     });
     setPending(false);
@@ -52,90 +51,105 @@ export function SuperadminMessagesPanel({ businesses, authorized }: Props) {
   };
 
   return (
-    <section className="rounded-3xl border border-line bg-card p-5 sm:p-6">
-      <h2 className="text-[15px] font-extrabold tracking-[0.04em] text-muted uppercase">Сообщения заведениям</h2>
-      <p className="mt-2 text-sm text-muted">Внутренние уведомления в кабинете владельца. Не SMS.</p>
+    <section className="panel-card panel-card-flush mt-0">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="panel-collapse-trigger"
+      >
+        <span className="panel-eyebrow">Сообщения заведениям</span>
+        <ChevronDown
+          className={`size-5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`}
+        />
+      </button>
 
-      <form onSubmit={(event) => void submit(event)} className="mt-5 grid gap-4">
-        <div className="grid grid-cols-2 gap-2 rounded-full border border-line p-1">
-          <button
-            type="button"
-            onClick={() => setMode("one")}
-            className={`h-10 rounded-full text-sm font-medium ${
-              mode === "one" ? "bg-accent text-[#062117]" : "text-muted"
-            }`}
-          >
-            Одному
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode("all")}
-            className={`h-10 rounded-full text-sm font-medium ${
-              mode === "all" ? "bg-accent text-[#062117]" : "text-muted"
-            }`}
-          >
-            Всем
-          </button>
-        </div>
+      {open ? (
+        <div className="panel-collapse-body">
+          <p className="text-sm text-muted">Внутренние уведомления в кабинете владельца. Не SMS.</p>
 
-        {mode === "one" ? (
-          <label className="grid gap-2 text-sm">
-            <span className="text-muted">Заведение</span>
-            <select
-              value={businessId}
-              onChange={(event) => setBusinessId(event.target.value)}
-              className="h-12 rounded-2xl border border-line bg-background px-4 text-[15px]"
+          <form onSubmit={(event) => void submit(event)} className="mt-5 grid gap-4">
+            <div className="grid grid-cols-2 gap-2 rounded-full border border-line p-1">
+              <button
+                type="button"
+                onClick={() => setMode("one")}
+                className={`panel-btn text-sm font-medium ${
+                  mode === "one" ? "bg-accent text-[#062117]" : "text-muted"
+                }`}
+              >
+                Одному
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("all")}
+                className={`panel-btn text-sm font-medium ${
+                  mode === "all" ? "bg-accent text-[#062117]" : "text-muted"
+                }`}
+              >
+                Всем
+              </button>
+            </div>
+
+            {mode === "one" ? (
+              <label className="grid gap-2 text-sm">
+                <span className="text-muted">Заведение</span>
+                <select
+                  value={selectedBusinessId}
+                  onChange={(event) => setBusinessId(event.target.value)}
+                  className="panel-field"
+                >
+                  {businesses.length === 0 ? <option value="">Нет заведений</option> : null}
+                  {businesses.map((business) => (
+                    <option key={business.id} value={business.id}>
+                      {business.name} /{business.slug}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+
+            <label className="grid gap-2 text-sm">
+              <span className="text-muted">Заголовок</span>
+              <input
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                maxLength={120}
+                className="panel-field"
+              />
+            </label>
+
+            <label className="grid gap-2 text-sm">
+              <span className="text-muted">Текст</span>
+              <textarea
+                value={body}
+                onChange={(event) => setBody(event.target.value)}
+                maxLength={4000}
+                rows={4}
+                className="panel-textarea"
+              />
+            </label>
+
+            {error ? (
+              <p className="text-sm text-accent" role="alert">
+                {error}
+              </p>
+            ) : null}
+            {notice ? (
+              <p className="text-sm text-muted" role="status">
+                {notice}
+              </p>
+            ) : null}
+
+            <button
+              type="submit"
+              disabled={pending || !title.trim() || !body.trim() || (mode === "one" && !selectedBusinessId)}
+              className="panel-btn panel-btn-primary"
             >
-              {businesses.length === 0 ? <option value="">Нет заведений</option> : null}
-              {businesses.map((business) => (
-                <option key={business.id} value={business.id}>
-                  {business.name} /{business.slug}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-
-        <label className="grid gap-2 text-sm">
-          <span className="text-muted">Заголовок</span>
-          <input
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            maxLength={120}
-            className="h-12 rounded-2xl border border-line bg-background px-4 text-[15px]"
-          />
-        </label>
-
-        <label className="grid gap-2 text-sm">
-          <span className="text-muted">Текст</span>
-          <textarea
-            value={body}
-            onChange={(event) => setBody(event.target.value)}
-            maxLength={4000}
-            rows={4}
-            className="rounded-2xl border border-line bg-background px-4 py-3 text-[15px]"
-          />
-        </label>
-
-        {error ? (
-          <p className="text-sm text-accent" role="alert">
-            {error}
-          </p>
-        ) : null}
-        {notice ? (
-          <p className="text-sm text-muted" role="status">
-            {notice}
-          </p>
-        ) : null}
-
-        <button
-          type="submit"
-          disabled={pending || !title.trim() || !body.trim() || (mode === "one" && !businessId)}
-          className="home-cta inline-flex h-12 items-center justify-center rounded-full text-sm font-medium disabled:opacity-60"
-        >
-          {pending ? "Отправляем…" : "Отправить"}
-        </button>
-      </form>
+              {pending ? "Отправляем…" : "Отправить"}
+            </button>
+          </form>
+        </div>
+      ) : null}
     </section>
   );
 }

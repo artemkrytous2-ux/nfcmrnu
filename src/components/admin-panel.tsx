@@ -8,6 +8,17 @@ import {
   LazyOwnerMessages,
   LazyOwnerTelegramNotifications,
 } from "@/components/owner-admin-lazy";
+import {
+  panelBtnAccentOutlineClass,
+  panelBtnGhostClass,
+  panelBtnPrimaryClass,
+  panelChipClass,
+  panelFieldClass,
+  panelH1Class,
+  panelLeadClass,
+  panelShellClass,
+  panelTextareaClass,
+} from "@/components/admin-ui";
 import { formatPrice, readImageFile, SUB_DESCRIPTION_MAX, type Dish, type Venue } from "@/lib/menu";
 import { formatPhone } from "@/lib/order";
 import { menuPhotoUrl } from "@/lib/photos";
@@ -600,7 +611,7 @@ function MenuEditor({
     return (
       <div className="mx-auto w-full max-w-6xl px-5 py-10 sm:px-8">
         <div className="h-12 w-56 animate-pulse rounded-2xl bg-card" />
-        <div className="mt-6 h-40 animate-pulse rounded-3xl bg-card" />
+        <div className="mt-6 h-40 animate-pulse rounded-2xl bg-card" />
       </div>
     );
   }
@@ -613,7 +624,7 @@ function MenuEditor({
   if (loadError || !menu || !activeDraft) {
     return (
       <div className="mx-auto w-full max-w-6xl px-5 py-10 sm:px-8">
-        <section className="rounded-3xl border border-line bg-card p-6 sm:p-8">
+        <section className="panel-card mt-0">
           <p className="text-sm text-accent" role="alert">
             {loadError || copy.loadFailed}
           </p>
@@ -655,7 +666,7 @@ function MenuEditor({
     };
 
     return (
-      <div className="mx-auto w-full max-w-[1100px] overflow-x-hidden px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-8">
+      <div className={panelShellClass}>
         {dishMenuId ? (
           <button
             type="button"
@@ -668,38 +679,24 @@ function MenuEditor({
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <span className="truncate text-[15px] font-extrabold tracking-[0.04em] text-accent uppercase">NFCMENU</span>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <span className="rounded-full border border-accent/50 px-2.5 py-1 text-[11px] leading-none text-accent sm:px-3 sm:text-xs">
-              Кабинет владельца
-            </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <span className={panelChipClass}>Кабинет владельца</span>
             {onSignOut ? (
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="inline-flex h-8 items-center rounded-full border border-line px-2.5 text-xs text-muted sm:px-3"
-              >
+              <button type="button" onClick={onSignOut} className={`${panelBtnGhostClass} px-3 text-muted`}>
                 Выйти
               </button>
             ) : null}
           </div>
         </header>
 
-        <h1 className="mt-7 text-[28px] leading-[1.05] font-extrabold tracking-[-0.03em]">{copy.pageTitle}</h1>
-        <p className="mt-2 text-[15px] leading-6 text-muted">{copy.pageSubtitle}</p>
+        <h1 className={`${panelH1Class} mt-7`}>{copy.pageTitle}</h1>
+        <p className={panelLeadClass}>{copy.pageSubtitle}</p>
         <div className="mt-4">
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={openSite}
-              className="inline-flex h-11 items-center rounded-full border border-accent/50 px-4 text-sm text-accent"
-            >
+            <button type="button" onClick={openSite} className={panelBtnAccentOutlineClass}>
               Посмотреть сайт
             </button>
-            <button
-              type="button"
-              onClick={() => void copySiteLink()}
-              className="inline-flex h-11 items-center rounded-full border border-line px-4 text-sm text-foreground"
-            >
+            <button type="button" onClick={() => void copySiteLink()} className={panelBtnGhostClass}>
               Скопировать ссылку
             </button>
           </div>
@@ -710,14 +707,14 @@ function MenuEditor({
           ) : null}
         </div>
 
-        <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+        <section className="panel-card panel-card-flush mt-6">
           <button
             type="button"
             aria-expanded={guideOpen}
             onClick={() => setGuideOpen((open) => !open)}
-            className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+            className="panel-collapse-trigger"
           >
-            <span className="font-medium">Инструкция</span>
+            <span className="panel-section-title">Инструкция</span>
             <ChevronDown className={`size-5 text-muted transition-transform ${guideOpen ? "rotate-180" : ""}`} />
           </button>
           {guideOpen ? (
@@ -778,7 +775,7 @@ function MenuEditor({
                 </li>
               </ul>
 
-              <div className="rounded-2xl border border-accent/40 bg-accent/10 px-4 py-4">
+              <div className="rounded-2xl border border-accent/40 bg-accent/10 p-4">
                 <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">
                   Маркетинг — один из важнейших этапов
                 </p>
@@ -842,11 +839,11 @@ function MenuEditor({
         <LazyOwnerMessages />
 
         <div className="mt-6 grid grid-cols-2 gap-3">
-          <div className="rounded-2xl border border-line bg-card px-4 py-4">
+          <div className="panel-nested">
             <p className="text-3xl font-semibold text-accent">{menu.dishes.length}</p>
             <p className="mt-1 text-sm text-muted">{copy.dishCount}</p>
           </div>
-          <div className="rounded-2xl border border-line bg-card px-4 py-4">
+          <div className="panel-nested">
             <p className="text-3xl font-semibold">{menu.categories.length}</p>
             <p className="mt-1 text-sm text-muted">{copy.categoryCount}</p>
           </div>
@@ -859,13 +856,13 @@ function MenuEditor({
         </div>
 
         {!draft && !categoryComposer && (error || message) ? (
-          <p className={`mt-3 text-sm ${error ? "text-[#e2b2a2]" : "text-accent"}`} role={error ? "alert" : "status"}>
+          <p className={`mt-3 text-sm ${error ? "panel-danger-text" : "text-accent"}`} role={error ? "alert" : "status"}>
             {error || message}
           </p>
         ) : null}
 
         {draft ? (
-          <section className="mt-4 rounded-2xl border border-line bg-card p-4">
+          <section className="panel-card mt-4">
             <h2 className="text-lg font-semibold">{draft.id ? copy.editDish : copy.newDish}</h2>
             <div className="mt-4 grid gap-4">
               <Field label="Название">
@@ -880,7 +877,7 @@ function MenuEditor({
                 <textarea
                   value={activeDraft.description}
                   onChange={(event) => setDraft({ ...activeDraft, description: event.target.value })}
-                  className="min-h-24 w-full resize-y rounded-2xl border border-line bg-background px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted/70 focus:border-accent/60"
+                  className={panelTextareaClass}
                   placeholder={copy.descriptionPlaceholder}
                 />
               </Field>
@@ -922,7 +919,7 @@ function MenuEditor({
                   type="button"
                   onClick={() => void removePhoto()}
                   disabled={photoBusy}
-                  className="h-12 rounded-full border border-line px-5 text-sm disabled:opacity-60"
+                  className={panelBtnGhostClass}
                 >
                   Удалить фото
                 </button>
@@ -944,14 +941,14 @@ function MenuEditor({
                 />
                 {copy.showToGuests}
               </label>
-              {error ? <p className="text-sm text-[#e2b2a2]">{error}</p> : null}
+              {error ? <p className="panel-danger-text text-sm">{error}</p> : null}
               {message ? <p className="text-sm text-accent">{message}</p> : null}
               <div className="flex flex-col gap-3 sm:flex-row">
                 <button
                   type="button"
                   onClick={() => void saveDish()}
                   disabled={photoBusy}
-                  className="inline-flex h-12 items-center justify-center rounded-full bg-accent px-6 text-sm font-medium text-[#062117] disabled:opacity-60"
+                  className="panel-btn panel-btn-primary"
                 >
                   {copy.saveDish}
                 </button>
@@ -987,7 +984,7 @@ function MenuEditor({
           </div>
           {dishNotice ? (
             <p
-              className={`mt-4 text-sm ${dishNotice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
+              className={`mt-4 text-sm ${dishNotice.tone === "error" ? "panel-danger-text" : "text-accent"}`}
               role={dishNotice.tone === "error" ? "alert" : "status"}
             >
               {dishNotice.text}
@@ -1058,7 +1055,7 @@ function MenuEditor({
                                 setDishMenuId(null);
                                 void removeDish(dish);
                               }}
-                              className="block w-full rounded-xl px-3 py-2 text-left text-sm text-[#e2b2a2]"
+                              className="block w-full rounded-xl px-3 py-2 text-left panel-danger-text text-sm"
                             >
                               {copy.deleteDish}
                             </button>
@@ -1071,12 +1068,12 @@ function MenuEditor({
           </ul>
         </section>
 
-        <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+        <section className="panel-card panel-card-flush mt-6">
           <button
             type="button"
             aria-expanded={menuEditOpen}
             onClick={() => setMenuEditOpen((open) => !open)}
-            className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+            className="panel-collapse-trigger"
           >
             <span className="font-medium">Редакция меню</span>
             <ChevronDown className={`size-5 text-muted transition-transform ${menuEditOpen ? "rotate-180" : ""}`} />
@@ -1107,7 +1104,7 @@ function MenuEditor({
                     <button
                       type="button"
                       onClick={() => void addCategory()}
-                      className="h-12 w-full shrink-0 rounded-full bg-accent px-5 text-sm font-medium text-[#062117] sm:w-auto"
+                      className="panel-btn panel-btn-primary w-full shrink-0 sm:w-auto"
                     >
                       Добавить
                     </button>
@@ -1121,7 +1118,7 @@ function MenuEditor({
                   </div>
                   {categoryNotice ? (
                     <p
-                      className={`text-sm ${categoryNotice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
+                      className={`text-sm ${categoryNotice.tone === "error" ? "panel-danger-text" : "text-accent"}`}
                       role={categoryNotice.tone === "error" ? "alert" : "status"}
                     >
                       {categoryNotice.text}
@@ -1146,12 +1143,12 @@ function MenuEditor({
           ) : null}
         </section>
 
-        <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+        <section className="panel-card panel-card-flush mt-6">
           <button
             type="button"
             aria-expanded={settingsOpen}
             onClick={() => setSettingsOpen((open) => !open)}
-            className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+            className="panel-collapse-trigger"
           >
             <span className="font-medium">Расширенные настройки</span>
             <ChevronDown className={`size-5 text-muted transition-transform ${settingsOpen ? "rotate-180" : ""}`} />
@@ -1174,7 +1171,7 @@ function MenuEditor({
                     <textarea
                       value={settings.description}
                       onChange={(event) => setSettings((current) => ({ ...current, description: event.target.value }))}
-                      className="min-h-28 w-full resize-y rounded-2xl border border-line bg-background px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted/70 focus:border-accent/60"
+                      className="panel-textarea"
                     />
                   </Field>
                   <Field label="Подописание">
@@ -1188,7 +1185,7 @@ function MenuEditor({
                           subDescription: event.target.value.slice(0, SUB_DESCRIPTION_MAX),
                         }))
                       }
-                      className="min-h-28 w-full resize-y rounded-2xl border border-line bg-background px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted/70 focus:border-accent/60"
+                      className="panel-textarea"
                       placeholder="Короткий текст под основным описанием"
                     />
                     <p className="text-xs text-muted">
@@ -1235,13 +1232,13 @@ function MenuEditor({
                   <p className="text-sm leading-6 text-muted">
                     Канал связи клиента с кассиром (Telegram / MAX) настраивается в разделе «Способы оплаты».
                   </p>
-                  {settingsError ? <p className="text-sm text-[#e2b2a2]">{settingsError}</p> : null}
+                  {settingsError ? <p className="panel-danger-text text-sm">{settingsError}</p> : null}
                   {settingsMessage ? <p className="text-sm text-accent">{settingsMessage}</p> : null}
                   <button
                     type="button"
                     onClick={() => void saveVenueSettings("advanced")}
                     disabled={savingSettings}
-                    className="h-12 rounded-full bg-accent px-5 text-sm font-medium text-[#062117] disabled:opacity-60"
+                    className="panel-btn panel-btn-primary"
                   >
                     {savingSettings ? "Сохраняем…" : "Сохранить настройки"}
                   </button>
@@ -1341,7 +1338,7 @@ function MenuEditor({
         <p className="text-xs font-medium tracking-[0.22em] text-accent uppercase">Заведение</p>
         <p className="font-display mt-2 text-4xl leading-none">{menu.venue.name}</p>
       </div>
-      <section className="rounded-3xl border border-line bg-card p-5 sm:p-6">
+      <section className="panel-card mt-0">
         <p className="text-xs font-medium tracking-[0.22em] text-accent uppercase">Блюдо</p>
         <h1 className="font-display mt-3 text-4xl leading-none sm:text-5xl">
           {activeDraft.id ? "Редактирование" : "Новая позиция"}
@@ -1359,7 +1356,7 @@ function MenuEditor({
             <textarea
               value={activeDraft.description}
               onChange={(event) => setDraft({ ...activeDraft, description: event.target.value })}
-              className="min-h-28 w-full resize-y rounded-2xl border border-line bg-background px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted/70 focus:border-accent/60"
+              className="panel-textarea"
               placeholder="Коротко, что внутри"
             />
           </Field>
@@ -1400,7 +1397,7 @@ function MenuEditor({
               type="button"
               onClick={() => void removePhoto()}
               disabled={photoBusy}
-              className="h-12 rounded-full border border-line px-5 text-sm disabled:opacity-60"
+              className={panelBtnGhostClass}
             >
               Удалить фото
             </button>
@@ -1422,7 +1419,7 @@ function MenuEditor({
             />
             Показывать гостям в меню
           </label>
-          {error ? <p className="text-sm text-[#e2b2a2]">{error}</p> : null}
+          {error ? <p className="panel-danger-text text-sm">{error}</p> : null}
           {message ? <p className="text-sm text-accent">{message}</p> : null}
           <div className="flex flex-col gap-3 sm:flex-row">
             <button
@@ -1445,7 +1442,7 @@ function MenuEditor({
       </section>
 
       <div className="grid gap-6">
-        <section className="rounded-3xl border border-line bg-card p-5 shadow-[0_24px_60px_rgba(0,0,0,0.28)] sm:p-6">
+        <section className="panel-card mt-0">
           <p className="text-xs font-medium tracking-[0.22em] text-accent uppercase">Баннер</p>
           <p className="mt-3 text-sm leading-6 text-muted">
             Эта картинка стоит вверху публичного меню. Без неё гости видят аккуратную заглушку.
@@ -1460,7 +1457,7 @@ function MenuEditor({
           ) : null}
           {bannerNotice ? (
             <p
-              className={`mt-4 text-sm ${bannerNotice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
+              className={`mt-4 text-sm ${bannerNotice.tone === "error" ? "panel-danger-text" : "text-accent"}`}
               role={bannerNotice.tone === "error" ? "alert" : "status"}
             >
               {bannerNotice.text}
@@ -1478,7 +1475,7 @@ function MenuEditor({
                 type="button"
                 onClick={() => void removeBanner()}
                 disabled={bannerBusy}
-                className="h-12 rounded-full border border-line px-5 text-sm disabled:opacity-60"
+                className={panelBtnGhostClass}
               >
                 Удалить фото
               </button>
@@ -1486,11 +1483,11 @@ function MenuEditor({
           </div>
         </section>
 
-        <section className="rounded-3xl border border-line bg-card p-5 shadow-[0_24px_60px_rgba(0,0,0,0.28)] sm:p-6">
+        <section className="panel-card mt-0">
           <p className="text-xs font-medium tracking-[0.22em] text-accent uppercase">Категории</p>
           {categoryNotice ? (
             <p
-              className={`mt-4 text-sm ${categoryNotice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
+              className={`mt-4 text-sm ${categoryNotice.tone === "error" ? "panel-danger-text" : "text-accent"}`}
               role={categoryNotice.tone === "error" ? "alert" : "status"}
             >
               {categoryNotice.text}
@@ -1513,14 +1510,14 @@ function MenuEditor({
                   <button
                     type="button"
                     onClick={() => saveCategory(category.id)}
-                    className="h-12 rounded-full border border-line px-4 text-sm"
+                    className={panelBtnGhostClass}
                   >
                     Сохранить
                   </button>
                   <button
                     type="button"
                     onClick={() => removeCategory(category.id)}
-                    className="h-12 rounded-full border border-line px-4 text-sm text-muted"
+                    className={`${panelBtnGhostClass} text-muted`}
                   >
                     Удалить
                   </button>
@@ -1546,7 +1543,7 @@ function MenuEditor({
           </div>
         </section>
 
-        <section className="rounded-3xl border border-line bg-card p-5 sm:p-6">
+        <section className="panel-card mt-0">
           <p className="text-xs font-medium tracking-[0.22em] text-accent uppercase">Настройки</p>
           <p className="mt-3 text-sm leading-6 text-muted">
             Эти данные относятся только к вашему заведению. Заказ по-прежнему приходит личным сообщением на номер кассира.
@@ -1563,7 +1560,7 @@ function MenuEditor({
               <textarea
                 value={settings.description}
                 onChange={(event) => setSettings((current) => ({ ...current, description: event.target.value }))}
-                className="min-h-28 w-full resize-y rounded-2xl border border-line bg-background px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted/70 focus:border-accent/60"
+                className="panel-textarea"
               />
             </Field>
             <Field label="Адрес">
@@ -1662,24 +1659,24 @@ function MenuEditor({
               />
               {copy.showCallButton}
             </label>
-            {settingsError ? <p className="text-sm text-[#e2b2a2]">{settingsError}</p> : null}
+            {settingsError ? <p className="panel-danger-text text-sm">{settingsError}</p> : null}
             {settingsMessage ? <p className="text-sm text-accent">{settingsMessage}</p> : null}
             <button
               type="button"
               onClick={() => void saveVenueSettings()}
               disabled={savingSettings}
-              className="h-12 rounded-full bg-foreground px-5 text-sm font-medium text-background disabled:opacity-60"
+              className={`${panelBtnPrimaryClass} bg-foreground text-background`}
             >
               {savingSettings ? "Сохраняем…" : "Сохранить настройки"}
             </button>
           </div>
         </section>
 
-        <section className="rounded-3xl border border-line bg-card p-5 sm:p-6">
+        <section className="panel-card mt-0">
           <p className="text-xs font-medium tracking-[0.22em] text-accent uppercase">Все блюда</p>
           {dishNotice ? (
             <p
-              className={`mt-4 text-sm ${dishNotice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
+              className={`mt-4 text-sm ${dishNotice.tone === "error" ? "panel-danger-text" : "text-accent"}`}
               role={dishNotice.tone === "error" ? "alert" : "status"}
             >
               {dishNotice.text}
@@ -1733,17 +1730,13 @@ function MenuEditor({
   );
 }
 
-const ownerActionButton =
-  "home-cta inline-flex h-12 items-center justify-center rounded-full px-3 text-center text-sm leading-tight font-medium";
+const ownerActionButton = `${panelBtnPrimaryClass} w-full px-3 sm:w-auto`;
 
-const categoryButton =
-  "inline-flex h-12 items-center justify-center rounded-full border border-line px-4 text-sm text-muted";
+const categoryButton = `${panelBtnGhostClass} text-muted`;
 
-const fieldClass =
-  "h-12 w-full rounded-2xl border border-line bg-background px-4 text-sm text-foreground outline-none placeholder:text-muted/70 focus:border-accent/60";
+const fieldClass = panelFieldClass;
 
-const tinyButton =
-  "inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3 text-xs text-muted";
+const tinyButton = `${panelBtnGhostClass} gap-1.5 px-3 text-muted`;
 
 type OwnerCashierContactProps = {
   orderPhone: string;
@@ -1839,12 +1832,12 @@ function OwnerPaymentSettingsSection({
   };
 
   return (
-    <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+    <section className="panel-card panel-card-flush mt-6">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+        className="panel-collapse-trigger"
       >
         <span className="font-medium">Способы оплаты</span>
         <ChevronDown className={`size-5 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
@@ -1881,7 +1874,7 @@ function OwnerPaymentSettingsSection({
               Оплата переводом
             </label>
             {draft.manualTransferEnabled ? (
-              <div className="grid gap-4 rounded-2xl border border-line bg-background/50 p-4">
+              <div className="panel-nested grid gap-4">
                 <Field label="Номер телефона или счёта для перевода">
                   <input
                     type="text"
@@ -1947,7 +1940,7 @@ function OwnerPaymentSettingsSection({
                         ),
                       }))
                     }
-                    className="min-h-28 w-full resize-y rounded-2xl border border-line bg-background px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted/70 focus:border-accent/60 disabled:opacity-60"
+                    className="panel-textarea disabled:opacity-60"
                     placeholder="Комментарий к переводу, срок проверки оплаты и т.п."
                   />
                   <p className="text-xs text-muted">
@@ -1962,7 +1955,7 @@ function OwnerPaymentSettingsSection({
             </label>
             {notice ? (
               <p
-                className={`text-sm ${notice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
+                className={`text-sm ${notice.tone === "error" ? "panel-danger-text" : "text-accent"}`}
                 role="status"
               >
                 {notice.text}
@@ -1972,13 +1965,13 @@ function OwnerPaymentSettingsSection({
               type="button"
               onClick={() => void save()}
               disabled={busy || unavailable}
-              className="h-12 rounded-full bg-accent px-5 text-sm font-medium text-[#062117] disabled:opacity-60"
+              className="panel-btn panel-btn-primary"
             >
               {busy ? "Сохраняем…" : "Сохранить способы оплаты"}
             </button>
           </div>
 
-          <div className="grid gap-4 rounded-2xl border border-dashed border-line bg-background/40 p-4">
+          <div className="panel-nested grid gap-4 border-dashed">
             <div>
               <p className="text-sm font-medium">Связь с кассиром</p>
               <p className="mt-1 text-sm leading-6 text-muted">
@@ -2037,13 +2030,13 @@ function OwnerPaymentSettingsSection({
               />
               {contact.labels.maxOrders}
             </label>
-            {contact.saveError ? <p className="text-sm text-[#e2b2a2]">{contact.saveError}</p> : null}
+            {contact.saveError ? <p className="panel-danger-text text-sm">{contact.saveError}</p> : null}
             {contact.saveMessage ? <p className="text-sm text-accent">{contact.saveMessage}</p> : null}
             <button
               type="button"
               onClick={contact.onSaveContact}
               disabled={contact.saving}
-              className="h-12 rounded-full border border-line bg-card px-5 text-sm font-medium disabled:opacity-60"
+              className={panelBtnGhostClass}
             >
               {contact.saving ? "Сохраняем…" : "Сохранить связь с кассиром"}
             </button>
@@ -2109,12 +2102,12 @@ function OwnerThemeSection({
   };
 
   return (
-    <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+    <section className="panel-card panel-card-flush mt-6">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
-        className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+        className="panel-collapse-trigger"
       >
         <span className="font-medium">Оформление сайта</span>
         <ChevronDown className={`size-5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
@@ -2135,7 +2128,7 @@ function OwnerThemeSection({
           ) : null}
           {banner.notice ? (
             <p
-              className={`mt-4 text-sm ${banner.notice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
+              className={`mt-4 text-sm ${banner.notice.tone === "error" ? "panel-danger-text" : "text-accent"}`}
               role={banner.notice.tone === "error" ? "alert" : "status"}
             >
               {banner.notice.text}
@@ -2153,7 +2146,7 @@ function OwnerThemeSection({
                 type="button"
                 onClick={banner.onRemove}
                 disabled={banner.busy}
-                className="h-12 rounded-full border border-line px-5 text-sm disabled:opacity-60"
+                className={panelBtnGhostClass}
               >
                 Удалить фото
               </button>
@@ -2191,17 +2184,17 @@ function OwnerThemeSection({
         })}
       </div>
       {unavailable ? (
-        <p className="mt-4 text-sm text-[#e2b2a2]" role="alert">
+        <p className="mt-4 panel-danger-text text-sm" role="alert">
           Сохранение оформления пока недоступно. Обновление базы ещё не применено.
         </p>
       ) : null}
       {notice ? (
-        <p className={`mt-4 text-sm ${notice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`} role={notice.tone === "error" ? "alert" : "status"}>
+        <p className={`mt-4 text-sm ${notice.tone === "error" ? "panel-danger-text" : "text-accent"}`} role={notice.tone === "error" ? "alert" : "status"}>
           {notice.text}
         </p>
       ) : null}
       <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-        <button type="button" onClick={preview} className="h-12 rounded-full border border-line px-5 text-sm">
+        <button type="button" onClick={preview} className={panelBtnGhostClass}>
           Предпросмотр
         </button>
         <button
@@ -2211,7 +2204,7 @@ function OwnerThemeSection({
             setNotice(null);
           }}
           disabled={selected === saved}
-          className="h-12 rounded-full border border-line px-5 text-sm disabled:opacity-60"
+          className={panelBtnGhostClass}
         >
           Отмена
         </button>
@@ -2219,7 +2212,7 @@ function OwnerThemeSection({
           type="button"
           onClick={() => void save()}
           disabled={busy}
-          className="h-12 rounded-full bg-accent px-5 text-sm font-medium text-[#062117] disabled:opacity-60"
+          className="panel-btn panel-btn-primary"
         >
           {busy ? "Сохраняем…" : "Сохранить оформление"}
         </button>
@@ -2300,12 +2293,12 @@ function OwnerAppSection({
   };
 
   return (
-    <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+    <section className="panel-card panel-card-flush mt-6">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
-        className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+        className="panel-collapse-trigger"
       >
         <span className="font-medium">Моё приложение</span>
         <ChevronDown className={`size-5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
@@ -2342,12 +2335,12 @@ function OwnerAppSection({
         <p className="text-xs text-muted">{name.trim().length} из 40</p>
       </div>
       {unavailable ? (
-        <p className="mt-4 text-sm text-[#e2b2a2]" role="alert">
+        <p className="mt-4 panel-danger-text text-sm" role="alert">
           Сохранение приложения пока недоступно. Обновление базы ещё не применено.
         </p>
       ) : null}
       {notice ? (
-        <p className={`mt-4 text-sm ${notice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`} role={notice.tone === "error" ? "alert" : "status"}>
+        <p className={`mt-4 text-sm ${notice.tone === "error" ? "panel-danger-text" : "text-accent"}`} role={notice.tone === "error" ? "alert" : "status"}>
           {notice.text}
         </p>
       ) : null}
@@ -2356,7 +2349,7 @@ function OwnerAppSection({
           type="button"
           onClick={() => void saveName()}
           disabled={busy || unavailable || name.trim() === savedName}
-          className="h-12 rounded-full bg-accent px-5 text-sm font-medium text-[#062117] disabled:opacity-60"
+          className="panel-btn panel-btn-primary"
         >
           {busy ? "Сохраняем…" : "Сохранить название"}
         </button>
@@ -2371,7 +2364,7 @@ function OwnerAppSection({
             type="button"
             onClick={() => void removeIcon()}
             disabled={busy || unavailable}
-            className="h-12 rounded-full border border-line px-5 text-sm disabled:opacity-60"
+            className={panelBtnGhostClass}
           >
             Удалить иконку
           </button>
@@ -2434,7 +2427,7 @@ function CategoryManager({
     <div className="mt-4">
       {notice ? (
         <p
-          className={`text-sm ${notice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
+          className={`text-sm ${notice.tone === "error" ? "panel-danger-text" : "text-accent"}`}
           role={notice.tone === "error" ? "alert" : "status"}
         >
           {notice.text}

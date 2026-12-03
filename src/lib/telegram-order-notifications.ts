@@ -96,6 +96,19 @@ export async function processTelegramOrderNotificationJobs(
     else result.stale += 1;
   }
 
+  // Редкая очистка terminal-строк outbox (sent/failed). Ошибки игнорируем.
+  if (Math.random() < 0.05) {
+    try {
+      await admin.rpc("cleanup_telegram_order_notification_outbox", {
+        p_sent_retention_days: 14,
+        p_failed_retention_days: 30,
+        p_limit: 500,
+      });
+    } catch {
+      // migration 67 may be pending; never fail delivery run
+    }
+  }
+
   return result;
 }
 

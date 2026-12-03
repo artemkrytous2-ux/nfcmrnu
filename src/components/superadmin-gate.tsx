@@ -153,7 +153,7 @@ export function SuperadminGate() {
     return (
       <div className="mx-auto w-full max-w-6xl px-5 py-10 sm:px-8">
         <div className="h-12 w-56 animate-pulse rounded-2xl bg-card" />
-        <div className="mt-6 h-40 animate-pulse rounded-3xl bg-card" />
+        <div className="mt-6 h-40 animate-pulse rounded-2xl bg-card" />
       </div>
     );
   }
@@ -161,7 +161,7 @@ export function SuperadminGate() {
   if (phase === "error" && !accountEmail) {
     return (
       <div className="mx-auto w-full max-w-md px-5 py-16 sm:px-8">
-        <section className="rounded-3xl border border-line bg-card p-6 sm:p-8">
+        <section className="panel-card mt-0">
           <p className="text-sm text-accent" role="alert">
             {gateError}
           </p>
@@ -174,11 +174,11 @@ export function SuperadminGate() {
     return (
       <div className="min-h-dvh w-full overflow-y-auto">
         <div className="flex min-h-dvh w-full items-center justify-center px-4 py-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-          <section className="w-full max-w-md rounded-3xl border border-line bg-card px-5 py-6 sm:px-8 sm:py-8">
+          <section className="panel-card mt-0 w-full max-w-md">
             <Link href="/" className="text-[15px] font-extrabold tracking-[0.04em] text-accent uppercase">
               NFCMENU
             </Link>
-            <h1 className="mt-6 text-[28px] leading-[1.05] font-extrabold tracking-[-0.03em] text-foreground">
+            <h1 className="panel-h1 mt-6">
               Вход для администратора
             </h1>
             <p className="mt-4 text-[15px] leading-6 text-muted">
@@ -228,12 +228,12 @@ export function SuperadminGate() {
             NFCMENU
           </Link>
           <div className="flex min-w-0 items-center gap-2">
-            <p className="truncate text-[13px] text-muted">{accountEmail || "Администратор"}</p>
+            <p className="panel-muted truncate text-sm">{accountEmail || "Администратор"}</p>
             <button
               type="button"
               onClick={signOut}
               disabled={pending}
-              className="inline-flex h-9 shrink-0 items-center rounded-full border border-line px-3 text-[13px] text-foreground disabled:opacity-60"
+              className="panel-btn panel-btn-ghost shrink-0 px-3"
             >
               Выйти
             </button>
@@ -243,9 +243,9 @@ export function SuperadminGate() {
       {phase === "allowed" ? <SuperadminHome /> : null}
       {phase === "denied" ? (
         <div className="mx-auto w-full max-w-6xl px-5 pb-16 sm:px-8">
-          <section className="rounded-3xl border border-line bg-card p-6 sm:p-8">
-            <h1 className="text-[28px] leading-[1.05] font-extrabold tracking-[-0.03em]">Доступ запрещён</h1>
-            <p className="mt-4 max-w-xl text-[15px] leading-6 text-muted">
+          <section className="panel-card mt-0">
+            <h1 className="panel-h1">Доступ запрещён</h1>
+            <p className="panel-muted mt-2 max-w-xl">
               Этот аккаунт не является администратором NFCMENU.
             </p>
           </section>
@@ -253,7 +253,7 @@ export function SuperadminGate() {
       ) : null}
       {phase === "error" ? (
         <div className="mx-auto w-full max-w-6xl px-5 pb-16 sm:px-8">
-          <section className="rounded-3xl border border-line bg-card p-6 sm:p-8">
+          <section className="panel-card mt-0">
             <p className="text-sm text-accent" role="alert">
               {gateError}
             </p>

@@ -394,21 +394,21 @@ export function OwnerMarketingSection({
   };
 
   return (
-    <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card">
+    <section className="panel-card panel-card-flush mt-6">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+        className="panel-collapse-trigger"
       >
         <span className="font-medium">Маркетинг</span>
         <ChevronDown className={`size-5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open ? (
-        <div className="grid gap-8 border-t border-line px-4 py-5">
+        <div className="panel-collapse-body gap-8">
           <div className="grid gap-5">
             <div>
-              <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">QR-код меню</p>
+              <p className="panel-eyebrow text-accent">QR-код меню</p>
               <p className="mt-2 text-sm leading-6 text-muted">
                 Рекламный макет с QR-кодом на публичную страницу заведения. Настройки хранятся только
                 в этом сеансе и не сохраняются в базу.
@@ -416,7 +416,7 @@ export function OwnerMarketingSection({
             </div>
 
             {!menuUrl ? (
-              <p className="text-sm text-[#e2b2a2]" role="alert">
+              <p className="text-sm panel-danger-text" role="alert">
                 Опубликуйте страницу заведения, чтобы сгенерировать рабочий QR-код.
               </p>
             ) : (
@@ -435,7 +435,7 @@ export function OwnerMarketingSection({
                   value={headline}
                   maxLength={80}
                   onChange={(event) => setHeadline(event.target.value.slice(0, 80))}
-                  className="h-12 w-full rounded-2xl border border-line bg-background px-4 text-sm text-foreground outline-none focus:border-accent/60"
+                  className="panel-field"
                 />
               </label>
               <label className="grid gap-2 text-sm">
@@ -444,7 +444,7 @@ export function OwnerMarketingSection({
                   value={cta}
                   maxLength={140}
                   onChange={(event) => setCta(event.target.value.slice(0, 140))}
-                  className="min-h-24 w-full resize-y rounded-2xl border border-line bg-background px-4 py-3 text-sm text-foreground outline-none focus:border-accent/60"
+                  className="panel-textarea"
                 />
               </label>
               <label className={`flex items-center gap-3 text-sm ${hasBanner ? "" : "opacity-60"}`}>
@@ -477,7 +477,7 @@ export function OwnerMarketingSection({
             </div>
 
             <div>
-              <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">Предпросмотр</p>
+              <p className="panel-eyebrow text-accent">Предпросмотр</p>
               <div className="mt-3 overflow-x-auto rounded-2xl border border-line bg-background p-3">
                 <PreviewFrame width={FLYER_WIDTH} height={FLYER_HEIGHT}>
                   <FlyerCanvas
@@ -501,7 +501,7 @@ export function OwnerMarketingSection({
                 type="button"
                 disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
                 onClick={() => void exportFlyerPng()}
-                className="h-12 rounded-full bg-accent px-5 text-sm font-medium text-[#062117] disabled:opacity-60"
+                className="panel-btn panel-btn-primary"
               >
                 {busy === "png" ? "Готовим PNG…" : "Скачать макет PNG"}
               </button>
@@ -509,7 +509,7 @@ export function OwnerMarketingSection({
                 type="button"
                 disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
                 onClick={() => void exportFlyerPdf()}
-                className="h-12 rounded-full border border-line px-5 text-sm disabled:opacity-60"
+                className="panel-btn panel-btn-ghost"
               >
                 {busy === "pdf" ? "Готовим PDF…" : "Скачать макет PDF"}
               </button>
@@ -517,7 +517,7 @@ export function OwnerMarketingSection({
                 type="button"
                 disabled={Boolean(busy) || !qrDataUrl}
                 onClick={() => void exportQrPng()}
-                className="h-12 rounded-full border border-line px-5 text-sm disabled:opacity-60"
+                className="panel-btn panel-btn-ghost"
               >
                 {busy === "qr-png" ? "…" : "QR PNG"}
               </button>
@@ -525,7 +525,7 @@ export function OwnerMarketingSection({
                 type="button"
                 disabled={Boolean(busy) || !qrSvg}
                 onClick={() => void exportQrSvg()}
-                className="h-12 rounded-full border border-line px-5 text-sm disabled:opacity-60"
+                className="panel-btn panel-btn-ghost"
               >
                 {busy === "qr-svg" ? "…" : "QR SVG"}
               </button>
@@ -533,7 +533,7 @@ export function OwnerMarketingSection({
 
             {notice ? (
               <p
-                className={`text-sm ${notice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
+                className={`text-sm ${notice.tone === "error" ? "panel-danger-text" : "text-accent"}`}
                 role={notice.tone === "error" ? "alert" : "status"}
               >
                 {notice.text}
@@ -543,7 +543,7 @@ export function OwnerMarketingSection({
 
           <div className="grid gap-5 border-t border-line pt-6">
             <div>
-              <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">
+              <p className="panel-eyebrow text-accent">
                 QR-код для отзывов
               </p>
               <p className="mt-2 text-sm leading-6 text-muted">
@@ -561,7 +561,7 @@ export function OwnerMarketingSection({
                   setReviewNotice(null);
                 }}
                 placeholder="https://2gis.ru/... или https://yandex.ru/maps/..."
-                className="h-12 w-full rounded-2xl border border-line bg-background px-4 text-sm text-foreground outline-none focus:border-accent/60"
+                className="panel-field"
               />
             </label>
 
@@ -571,7 +571,7 @@ export function OwnerMarketingSection({
                   Площадка: {reviewLink.label}
                 </p>
               ) : (
-                <p className="text-sm text-[#e2b2a2]" role="alert">
+                <p className="text-sm panel-danger-text" role="alert">
                   {reviewParsed.ok ? "" : reviewParsed.message}
                 </p>
               )
@@ -592,7 +592,7 @@ export function OwnerMarketingSection({
                 </p>
 
                 <div>
-                  <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">
+                  <p className="panel-eyebrow text-accent">
                     Предпросмотр
                   </p>
                   <div className="mt-3 overflow-x-auto rounded-2xl border border-line bg-background p-3">
@@ -614,7 +614,7 @@ export function OwnerMarketingSection({
                     type="button"
                     disabled={Boolean(reviewBusy) || !reviewQrDataUrl}
                     onClick={() => void exportReviewFlyerPng()}
-                    className="h-12 rounded-full bg-accent px-5 text-sm font-medium text-[#062117] disabled:opacity-60"
+                    className="panel-btn panel-btn-primary"
                   >
                     {reviewBusy === "png" ? "Готовим PNG…" : "Скачать макет PNG"}
                   </button>
@@ -622,7 +622,7 @@ export function OwnerMarketingSection({
                     type="button"
                     disabled={Boolean(reviewBusy) || !reviewQrDataUrl}
                     onClick={() => void exportReviewFlyerPdf()}
-                    className="h-12 rounded-full border border-line px-5 text-sm disabled:opacity-60"
+                    className="panel-btn panel-btn-ghost"
                   >
                     {reviewBusy === "pdf" ? "Готовим PDF…" : "Скачать макет PDF"}
                   </button>
@@ -630,7 +630,7 @@ export function OwnerMarketingSection({
                     type="button"
                     disabled={Boolean(reviewBusy) || !reviewQrDataUrl}
                     onClick={() => void exportReviewQrPng()}
-                    className="h-12 rounded-full border border-line px-5 text-sm disabled:opacity-60"
+                    className="panel-btn panel-btn-ghost"
                   >
                     {reviewBusy === "qr-png" ? "…" : "QR PNG"}
                   </button>
@@ -638,7 +638,7 @@ export function OwnerMarketingSection({
                     type="button"
                     disabled={Boolean(reviewBusy) || !reviewQrSvg}
                     onClick={() => void exportReviewQrSvg()}
-                    className="h-12 rounded-full border border-line px-5 text-sm disabled:opacity-60"
+                    className="panel-btn panel-btn-ghost"
                   >
                     {reviewBusy === "qr-svg" ? "…" : "QR SVG"}
                   </button>
@@ -648,7 +648,7 @@ export function OwnerMarketingSection({
 
             {reviewNotice ? (
               <p
-                className={`text-sm ${reviewNotice.tone === "error" ? "text-[#e2b2a2]" : "text-accent"}`}
+                className={`text-sm ${reviewNotice.tone === "error" ? "panel-danger-text" : "text-accent"}`}
                 role={reviewNotice.tone === "error" ? "alert" : "status"}
               >
                 {reviewNotice.text}

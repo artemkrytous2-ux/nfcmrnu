@@ -1,4 +1,11 @@
 import { createHash } from "crypto";
+import { guestClientIpSoftKey } from "@/lib/guest-order-client-ip";
+
+export {
+  guestClientIpSoftKey,
+  resolveGuestClientIp,
+  type GuestClientIpResolution,
+} from "@/lib/guest-order-client-ip";
 
 export type GuestOrderHashInput = {
   pickup: string;
@@ -53,23 +60,13 @@ export function guestOrderVenueRateBucketKey(businessId: string) {
   return createHash("sha256").update(`venue|${businessId.trim().toLowerCase()}`).digest("hex");
 }
 
-/**
- * Диагностика/будущий soft-limit. Не использовать как единственный ключ лимита:
- * при одном trusted proxy, который ДОПИСЫВАЕТ XFF, надёжнее последний hop;
- * если прокси не затирает клиентский XFF — значение недоверенное.
- */
+/** IP + slug bucket for create attempts (only when resolveGuestClientIp().available). */
+export function guestOrderIpSlugRateBucketKey(ip: string, slug: string) {
+  const raw = `ip|${ip.trim().toLowerCase()}|${slug.trim().toLowerCase()}`;
+  return createHash("sha256").update(raw).digest("hex");
+}
+
+/** Soft status-poll hint; empty when IP cannot be trusted for create limits. */
 export function clientIpHintFromRequest(request: Request) {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const parts = forwarded
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean);
-    // Последний hop ближе к edge-прокси, чем клиентский prefix.
-    const last = parts[parts.length - 1];
-    if (last) return last.slice(0, 64);
-  }
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp.slice(0, 64);
-  return "unknown";
+  return guestClientIpSoftKey(request);
 }

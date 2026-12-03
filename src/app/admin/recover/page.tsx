@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 export default function RecoverPasswordPage() {
   return (
-    <div className="home min-h-full">
+    <div className="home panel min-h-full">
       <PasswordRecover />
     </div>
   );

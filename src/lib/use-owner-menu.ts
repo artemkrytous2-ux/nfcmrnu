@@ -1459,8 +1459,9 @@ function validateSettings(settings: OwnerSettings, copy: ReturnType<typeof cabin
       phone: phone.value,
       hours,
       orderPhone: formatPhone(settings.orderPhone.trim()),
-      telegram: orderEnabled && settings.telegram === true,
-      max: orderEnabled && settings.max === true,
+      // Клиентские мессенджеры независимы друг от друга и от order_enabled.
+      telegram: settings.telegram === true,
+      max: settings.max === true,
       orderEnabled,
       callButtonEnabled: settings.callButtonEnabled === true,
     },

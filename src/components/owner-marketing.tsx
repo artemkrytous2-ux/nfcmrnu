@@ -1,6 +1,14 @@
 "use client";
 
-import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ChevronDown } from "lucide-react";
 import { menuPhotoUrl } from "@/lib/photos";
 import { menuThemeClass, type MenuTheme } from "@/lib/menu-theme";
@@ -111,25 +119,49 @@ function PreviewFrame({
   maxPreview?: number;
   children: ReactNode;
 }) {
-  const previewW = Math.min(maxPreview, width);
-  const scale = previewW / width;
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const [previewW, setPreviewW] = useState(() => Math.min(maxPreview, width));
+
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+
+    const update = () => {
+      const available = shell.clientWidth;
+      const next = Math.min(maxPreview, width, Math.max(0, available));
+      setPreviewW(next);
+    };
+
+    update();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, [maxPreview, width]);
+
+  const scale = previewW > 0 ? previewW / width : 0;
   return (
-    <div
-      className="mx-auto origin-top"
-      style={{
-        width: previewW,
-        height: previewW * (height / width),
-      }}
-    >
+    <div ref={shellRef} className="w-full min-w-0 max-w-full">
       <div
+        className="mx-auto origin-top"
         style={{
-          width,
-          height,
-          transform: `scale(${scale})`,
-          transformOrigin: "top left",
+          width: previewW,
+          height: previewW * (height / width),
         }}
       >
-        {children}
+        <div
+          style={{
+            width,
+            height,
+            transform: `scale(${scale})`,
+            transformOrigin: "top left",
+          }}
+        >
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -279,13 +311,13 @@ export function OwnerMarketingSection({
         onClick={() => setOpen((value) => !value)}
         className="panel-collapse-trigger"
       >
-        <span className="font-medium">Маркетинг</span>
+        <span className="panel-section-title">Маркетинг</span>
         <ChevronDown className={`size-5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open ? (
-        <div className="panel-collapse-body gap-8">
-          <div className="grid gap-5">
-            <div>
+        <div className="panel-collapse-body min-w-0">
+          <div className="grid min-w-0 gap-5">
+            <div className="min-w-0">
               <p className="panel-eyebrow text-accent">Материалы для приложения</p>
               <p className="mt-2 text-sm leading-6 text-muted">
                 Рекламный макет с QR-кодом на публичную страницу заведения. Настройки хранятся только
@@ -306,8 +338,8 @@ export function OwnerMarketingSection({
               </p>
             )}
 
-            <div className="grid gap-4">
-              <label className="grid gap-2 text-sm">
+            <div className="grid min-w-0 gap-4">
+              <label className="grid min-w-0 gap-2 text-sm">
                 <span className="text-muted">Рекламный заголовок</span>
                 <input
                   value={headline}
@@ -316,7 +348,7 @@ export function OwnerMarketingSection({
                   className="panel-field"
                 />
               </label>
-              <label className="grid gap-2 text-sm">
+              <label className="grid min-w-0 gap-2 text-sm">
                 <span className="text-muted">Призыв к действию</span>
                 <textarea
                   value={cta}
@@ -325,38 +357,44 @@ export function OwnerMarketingSection({
                   className="panel-textarea"
                 />
               </label>
-              <label className={`flex items-center gap-3 text-sm ${hasBanner ? "" : "opacity-60"}`}>
+              <label
+                className={`flex min-w-0 items-start gap-3 text-sm leading-5 ${hasBanner ? "" : "opacity-60"}`}
+              >
                 <input
                   type="checkbox"
                   checked={bannerEnabled}
                   disabled={!hasBanner}
                   onChange={(event) => setWantBanner(event.target.checked)}
-                  className="size-4 accent-[#3dbe7a]"
+                  className="mt-0.5 size-4 shrink-0 accent-[#3dbe7a]"
                 />
-                Показывать баннер
-                {!hasBanner ? <span className="text-muted">(сначала загрузите баннер)</span> : null}
+                <span className="min-w-0">
+                  Показывать баннер
+                  {!hasBanner ? (
+                    <span className="text-muted"> (сначала загрузите баннер)</span>
+                  ) : null}
+                </span>
               </label>
               {canShowAppBlock ? (
-                <label className="flex items-center gap-3 text-sm">
+                <label className="flex min-w-0 items-start gap-3 text-sm leading-5">
                   <input
                     type="checkbox"
                     checked={appEnabled}
                     onChange={(event) => setWantApp(event.target.checked)}
-                    className="size-4 accent-[#3dbe7a]"
+                    className="mt-0.5 size-4 shrink-0 accent-[#3dbe7a]"
                   />
-                  Блок «Установите приложение»
+                  <span className="min-w-0">Блок «Установите приложение»</span>
                 </label>
               ) : (
-                <p className="text-sm text-muted">
+                <p className="text-sm leading-6 text-muted">
                   Блок приложения скрыт: загрузите иконку в разделе «Моё приложение», чтобы гости могли
                   установить PWA с публичной страницы.
                 </p>
               )}
             </div>
 
-            <div>
+            <div className="min-w-0">
               <p className="panel-eyebrow text-accent">Предпросмотр</p>
-              <div className="mt-3 overflow-x-auto rounded-2xl border border-line bg-background p-3">
+              <div className="mt-3 max-w-full overflow-hidden rounded-2xl border border-line bg-background p-3">
                 <PreviewFrame width={FLYER_WIDTH} height={FLYER_HEIGHT}>
                   <FlyerCanvas
                     ref={flyerRef}
@@ -379,7 +417,7 @@ export function OwnerMarketingSection({
                 type="button"
                 disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
                 onClick={() => void exportFlyerPng()}
-                className="panel-btn panel-btn-primary"
+                className="panel-btn panel-btn-primary w-full sm:w-auto"
               >
                 {busy === "png" ? "Готовим PNG…" : "Скачать макет PNG"}
               </button>
@@ -387,7 +425,7 @@ export function OwnerMarketingSection({
                 type="button"
                 disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
                 onClick={() => void exportFlyerPdf()}
-                className="panel-btn panel-btn-ghost"
+                className="panel-btn panel-btn-ghost w-full sm:w-auto"
               >
                 {busy === "pdf" ? "Готовим PDF…" : "Скачать макет PDF"}
               </button>
@@ -395,7 +433,7 @@ export function OwnerMarketingSection({
                 type="button"
                 disabled={Boolean(busy) || !qrDataUrl}
                 onClick={() => void exportQrPng()}
-                className="panel-btn panel-btn-ghost"
+                className="panel-btn panel-btn-ghost w-full sm:w-auto"
               >
                 {busy === "qr-png" ? "…" : "QR PNG"}
               </button>
@@ -403,7 +441,7 @@ export function OwnerMarketingSection({
                 type="button"
                 disabled={Boolean(busy) || !qrSvg}
                 onClick={() => void exportQrSvg()}
-                className="panel-btn panel-btn-ghost"
+                className="panel-btn panel-btn-ghost w-full sm:w-auto"
               >
                 {busy === "qr-svg" ? "…" : "QR SVG"}
               </button>

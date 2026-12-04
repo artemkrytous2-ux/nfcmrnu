@@ -154,25 +154,49 @@ function PreviewFrame({
   maxPreview?: number;
   children: ReactNode;
 }) {
-  const previewW = Math.min(maxPreview, width);
-  const scale = previewW / width;
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const [previewW, setPreviewW] = useState(() => Math.min(maxPreview, width));
+
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+
+    const update = () => {
+      const available = shell.clientWidth;
+      const next = Math.min(maxPreview, width, Math.max(0, available));
+      setPreviewW(next);
+    };
+
+    update();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, [maxPreview, width]);
+
+  const scale = previewW > 0 ? previewW / width : 0;
   return (
-    <div
-      className="mx-auto origin-top"
-      style={{
-        width: previewW,
-        height: previewW * (height / width),
-      }}
-    >
+    <div ref={shellRef} className="w-full min-w-0 max-w-full">
       <div
+        className="mx-auto origin-top"
         style={{
-          width,
-          height,
-          transform: `scale(${scale})`,
-          transformOrigin: "top left",
+          width: previewW,
+          height: previewW * (height / width),
         }}
       >
-        {children}
+        <div
+          style={{
+            width,
+            height,
+            transform: `scale(${scale})`,
+            transformOrigin: "top left",
+          }}
+        >
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -312,8 +336,8 @@ export function OwnerYandexReviewCards({ venueName, slug }: Props) {
   }, []);
 
   return (
-    <div className="grid gap-5 border-t border-line pt-6">
-      <div>
+    <div className="grid min-w-0 gap-5 border-t border-line pt-6">
+      <div className="min-w-0">
         <p className="panel-eyebrow text-accent">Карточки для отзывов · Яндекс Карты и 2ГИС</p>
         <p className="mt-2 text-sm leading-6 text-muted">
           Вставьте ссылку на заведение — макет определится автоматически. Лист A4 с четырьмя
@@ -322,7 +346,7 @@ export function OwnerYandexReviewCards({ venueName, slug }: Props) {
         </p>
       </div>
 
-      <label className="grid gap-2 text-sm">
+      <label className="grid min-w-0 gap-2 text-sm">
         <span className="text-muted">Ссылка на Яндекс Карты или 2ГИС</span>
         <input
           value={rawUrl}
@@ -337,7 +361,7 @@ export function OwnerYandexReviewCards({ venueName, slug }: Props) {
 
       {rawUrl.trim() ? (
         link ? (
-          <div className="grid gap-1 text-sm text-muted" role="status">
+          <div className="grid min-w-0 gap-1 text-sm text-muted" role="status">
             <p>
               Макет:{" "}
               <span className="font-semibold text-ink">
@@ -358,7 +382,7 @@ export function OwnerYandexReviewCards({ venueName, slug }: Props) {
         )
       ) : null}
 
-      <label className="grid gap-2 text-sm">
+      <label className="grid min-w-0 gap-2 text-sm">
         <span className="text-muted">Название заведения</span>
         <input
           value={cardVenueName}
@@ -368,7 +392,7 @@ export function OwnerYandexReviewCards({ venueName, slug }: Props) {
         />
       </label>
 
-      <label className="grid gap-2 text-sm">
+      <label className="grid min-w-0 gap-2 text-sm">
         <span className="text-muted">Текст на карточке</span>
         <textarea
           value={cardText}
@@ -382,12 +406,12 @@ export function OwnerYandexReviewCards({ venueName, slug }: Props) {
         </span>
       </label>
 
-      <div>
+      <div className="min-w-0">
         <p className="panel-eyebrow text-accent">
           Предпросмотр A4 · 2×2
           {platform ? ` · ${platform === "2gis" ? "2ГИС" : "Яндекс Карты"}` : ""}
         </p>
-        <div className="mt-3 overflow-x-auto rounded-2xl border border-line bg-background p-3">
+        <div className="mt-3 max-w-full overflow-hidden rounded-2xl border border-line bg-background p-3">
           <PreviewFrame width={PAGE_W} height={PAGE_H} maxPreview={300}>
             <ReviewCardsSheet
               ref={sheetRef}
@@ -398,7 +422,7 @@ export function OwnerYandexReviewCards({ venueName, slug }: Props) {
             />
           </PreviewFrame>
         </div>
-        <p className="mt-2 text-xs text-muted">
+        <p className="mt-2 text-xs leading-5 text-muted">
           Печать: A4, масштаб 100%. Разрежьте по тонким линиям на 4 карточки ~105×148,5&nbsp;мм.
         </p>
       </div>
@@ -408,7 +432,7 @@ export function OwnerYandexReviewCards({ venueName, slug }: Props) {
           type="button"
           disabled={Boolean(busy) || !canExport}
           onClick={() => void exportPdf()}
-          className={panelBtnPrimaryClass}
+          className={`${panelBtnPrimaryClass} w-full sm:w-auto`}
         >
           {busy === "pdf" ? "Готовим PDF…" : "Скачать PDF A4"}
         </button>
@@ -416,7 +440,7 @@ export function OwnerYandexReviewCards({ venueName, slug }: Props) {
           type="button"
           disabled={Boolean(busy) || !canExport}
           onClick={() => void exportPngPreview()}
-          className={panelBtnGhostClass}
+          className={`${panelBtnGhostClass} w-full sm:w-auto`}
         >
           {busy === "png" ? "…" : "PNG-превью"}
         </button>

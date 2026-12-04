@@ -6,15 +6,15 @@ import { formatPrice, type Dish, type Venue } from "@/lib/menu";
 import {
   availableChannels,
   buildOrderMessage,
+  cashierContactButtonLabel,
   cashierContactHref,
   cartCount,
   cartTotal,
-  channelLabel,
   formatPhone,
   lineTotal,
   newGuestOrderIdempotencyKey,
   phoneDigits,
-  resolveOwnerCashierContactChannel,
+  resolveOwnerCashierContactChannels,
   venueContacts,
   type CartLine,
   type OrderChannel,
@@ -49,14 +49,16 @@ type PlacedOrderInfo = {
   idempotencyKey: string;
   orderCode: string;
   message: string;
-  /** Метка orders.channel; для UI связи с кассиром смотри contactChannel. */
+  /** Метка orders.channel; для UI связи с кассиром смотри contactChannels. */
   channel: OrderChannel | "none" | "";
   orderPhone: string;
   status: GuestOrderStatus;
   paymentMethod: GuestPaymentMethod | "";
   paymentStatus: string | null;
   transfer: PublicTransferDetails | null;
+  /** @deprecated один канал; используйте contactChannels. */
   contactChannel: OrderChannel | null;
+  contactChannels: OrderChannel[];
 };
 
 export function OrderCart({
@@ -121,8 +123,8 @@ export function OrderCart({
   }
 
   const venueMessengerChannels = availableChannels(venue.channels, venue.orderEnabled !== false);
-  const ownerContactChannel = useMemo(
-    () => resolveOwnerCashierContactChannel(venue.channels, venue.orderEnabled !== false),
+  const ownerContactChannels = useMemo(
+    () => resolveOwnerCashierContactChannels(venue.channels, venue.orderEnabled !== false),
     [venue.channels, venue.orderEnabled],
   );
   const paymentMethods = useMemo(
@@ -480,7 +482,7 @@ export function OrderCart({
           ? payload.channel
           : payload.channel === "none"
             ? "none"
-            : ownerContactChannel ?? "";
+            : ownerContactChannels[0] ?? "";
       const serverLines: CartLine[] = Array.isArray(payload.items)
         ? payload.items.map((item, index) => ({
             id: `server-${index}`,
@@ -511,18 +513,19 @@ export function OrderCart({
       const orderId = payload.orderId.trim().toLowerCase();
       const placedPaymentMethod: GuestPaymentMethod | "" =
         paymentMethod && paymentMethods.includes(paymentMethod) ? paymentMethod : "";
-      const contactChannel = ownerContactChannel;
+      const contactChannels = ownerContactChannels;
       saveGuestOrderSession({
         slug,
         orderId,
         idempotencyKey: usedIdempotencyKey,
         orderCode: payload.orderCode,
         paymentMethod: placedPaymentMethod,
-        contactChannel: contactChannel ?? "",
+        contactChannel: contactChannels[0] ?? "",
+        contactChannels,
       });
 
       // Мессенджер не открываем автоматически — клиент остаётся на странице меню.
-      // Связь с кассиром — отдельной кнопкой по каналу владельца.
+      // Связь с кассиром — отдельными кнопками по включённым каналам владельца.
       setPlaced({
         orderId,
         idempotencyKey: usedIdempotencyKey,
@@ -537,7 +540,8 @@ export function OrderCart({
           placedPaymentMethod === "manual_transfer"
             ? publicTransfer
             : null,
-        contactChannel,
+        contactChannel: contactChannels[0] ?? null,
+        contactChannels,
       });
       setCopyNotice("");
       onClear();
@@ -716,7 +720,11 @@ export function OrderCart({
               copyNotice={copyNotice}
             />
             <CashierContactBlock
-              contactChannel={placed.contactChannel ?? ownerContactChannel}
+              contactChannels={
+                placed.contactChannels.length > 0
+                  ? placed.contactChannels
+                  : ownerContactChannels
+              }
               orderPhone={placed.orderPhone || venue.orderPhone}
               orderCode={placed.orderCode}
               onOpen={(href) => {
@@ -831,22 +839,25 @@ function placedFromSession(
     stored.paymentMethod === "on_pickup" || stored.paymentMethod === "manual_transfer"
       ? stored.paymentMethod
       : "";
-  const contactChannel =
-    stored.contactChannel === "telegram" || stored.contactChannel === "max"
-      ? stored.contactChannel
-      : resolveOwnerCashierContactChannel(venue.channels, venue.orderEnabled !== false);
+  const contactChannels =
+    Array.isArray(stored.contactChannels) && stored.contactChannels.length > 0
+      ? stored.contactChannels
+      : stored.contactChannel === "telegram" || stored.contactChannel === "max"
+        ? [stored.contactChannel]
+        : resolveOwnerCashierContactChannels(venue.channels, venue.orderEnabled !== false);
   return {
     orderId: stored.orderId,
     idempotencyKey: stored.idempotencyKey,
     orderCode: stored.orderCode,
     message: "",
-    channel: contactChannel === "max" ? "max" : "telegram",
+    channel: contactChannels[0] === "max" ? "max" : contactChannels[0] === "telegram" ? "telegram" : "none",
     orderPhone: venue.orderPhone,
     status: "new",
     paymentMethod,
     paymentStatus: paymentMethod ? "pending" : null,
     transfer: null,
-    contactChannel,
+    contactChannel: contactChannels[0] ?? null,
+    contactChannels,
   };
 }
 
@@ -970,44 +981,88 @@ function GuestPaymentStatusBlock({
 }
 
 function CashierContactBlock({
-  contactChannel,
+  contactChannels,
   orderPhone,
   orderCode,
   onOpen,
 }: {
-  contactChannel: OrderChannel | null;
+  contactChannels: OrderChannel[];
   orderPhone: string;
   orderCode: string;
   onOpen: (href: string) => void;
 }) {
-  if (!contactChannel) {
-    return (
-      <p className="mt-4 text-sm leading-6 text-muted">
-        Заведение пока не указало канал связи с кассиром в Telegram или MAX.
-      </p>
-    );
+  if (contactChannels.length === 0) {
+    return null;
   }
 
   const message = `Здравствуйте! Заказ № ${orderCode}`;
-  const href = cashierContactHref(contactChannel, orderPhone, message);
-  if (!href) {
+  type ContactButton =
+    | { key: OrderChannel; kind: "button"; href: string; label: string }
+    | { key: OrderChannel; kind: "error"; text: string };
+
+  const buttons: ContactButton[] = [];
+  for (const channel of contactChannels) {
+    const href = cashierContactHref(channel, orderPhone, message);
+    if (!href) {
+      buttons.push({
+        key: channel,
+        kind: "error",
+        text:
+          channel === "telegram"
+            ? "Не удалось открыть Telegram: у заведения не указан корректный номер для связи."
+            : "Не удалось открыть MAX: контакт кассира недоступен.",
+      });
+      continue;
+    }
+    buttons.push({
+      key: channel,
+      kind: "button",
+      href,
+      label: cashierContactButtonLabel(channel),
+    });
+  }
+
+  const actions = buttons.filter(
+    (item): item is Extract<ContactButton, { kind: "button" }> => item.kind === "button",
+  );
+  const errors = buttons.filter(
+    (item): item is Extract<ContactButton, { kind: "error" }> => item.kind === "error",
+  );
+
+  if (actions.length === 0) {
     return (
-      <p className="mt-4 text-sm leading-6 text-muted">
-        {contactChannel === "telegram"
-          ? "Не удалось открыть Telegram: у заведения не указан корректный номер для связи."
-          : "Не удалось открыть MAX: контакт кассира недоступен."}
-      </p>
+      <div className="mt-4 grid gap-2">
+        {errors.map((item) => (
+          <p key={item.key} className="text-sm leading-6 text-muted">
+            {item.text}
+          </p>
+        ))}
+      </div>
     );
   }
 
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(href)}
-      className="menu-on-accent mt-4 flex h-12 w-full items-center justify-center rounded-full bg-accent text-[15px] font-semibold"
-    >
-      Связаться с кассиром в {channelLabel[contactChannel]}
-    </button>
+    <div className="mt-4 grid gap-2">
+      {actions.map((item, index) => (
+        <button
+          key={item.key}
+          type="button"
+          onClick={() => onOpen(item.href)}
+          className={
+            index === 0
+              ? "menu-on-accent flex h-12 w-full items-center justify-center rounded-full bg-accent px-4 text-center text-[15px] font-semibold leading-5"
+              : "flex h-12 w-full items-center justify-center rounded-full border border-line bg-card px-4 text-center text-[15px] font-semibold leading-5 text-foreground"
+          }
+        >
+          {item.label}
+        </button>
+      ))}
+      {errors.map((item) => (
+        <p key={item.key} className="text-sm leading-6 text-muted">
+          {item.text}
+        </p>
+      ))}
+    </div>
   );
 }
 

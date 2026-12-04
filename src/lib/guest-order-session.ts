@@ -13,8 +13,10 @@ export type GuestOrderSessionRecord = {
   orderCode: string;
   /** on_pickup | manual_transfer — без PII. */
   paymentMethod?: "on_pickup" | "manual_transfer" | "";
-  /** telegram | max — канал связи с кассиром. */
+  /** @deprecated один канал; предпочтите contactChannels. */
   contactChannel?: "telegram" | "max" | "";
+  /** Включённые каналы связи с кассиром на момент заказа. */
+  contactChannels?: Array<"telegram" | "max">;
 };
 
 export function guestOrderStatusLabel(status: string): string {
@@ -57,10 +59,11 @@ export function saveGuestOrderSession(record: GuestOrderSessionRecord) {
     record.paymentMethod === "on_pickup" || record.paymentMethod === "manual_transfer"
       ? record.paymentMethod
       : "";
-  const contactChannel =
-    record.contactChannel === "telegram" || record.contactChannel === "max"
-      ? record.contactChannel
-      : "";
+  const contactChannels = normalizeContactChannels(
+    record.contactChannels,
+    record.contactChannel,
+  );
+  const contactChannel = contactChannels[0] ?? "";
 
   const payload: GuestOrderSessionRecord = {
     slug,
@@ -69,6 +72,7 @@ export function saveGuestOrderSession(record: GuestOrderSessionRecord) {
     orderCode,
     paymentMethod,
     contactChannel,
+    contactChannels,
   };
 
   try {
@@ -117,10 +121,11 @@ export function loadGuestOrderSession(slug: string, orderId: string): GuestOrder
       parsed.paymentMethod === "on_pickup" || parsed.paymentMethod === "manual_transfer"
         ? parsed.paymentMethod
         : "";
-    const contactChannel =
-      parsed.contactChannel === "telegram" || parsed.contactChannel === "max"
-        ? parsed.contactChannel
-        : "";
+    const contactChannels = normalizeContactChannels(
+      parsed.contactChannels,
+      parsed.contactChannel,
+    );
+    const contactChannel = contactChannels[0] ?? "";
     return {
       slug: normalizedSlug,
       orderId: normalizedOrderId,
@@ -128,10 +133,29 @@ export function loadGuestOrderSession(slug: string, orderId: string): GuestOrder
       orderCode: parsed.orderCode.trim(),
       paymentMethod,
       contactChannel,
+      contactChannels,
     };
   } catch {
     return null;
   }
+}
+
+function normalizeContactChannels(
+  channels: unknown,
+  legacy: unknown,
+): Array<"telegram" | "max"> {
+  const list: Array<"telegram" | "max"> = [];
+  if (Array.isArray(channels)) {
+    for (const value of channels) {
+      if (value === "telegram" || value === "max") {
+        if (!list.includes(value)) list.push(value);
+      }
+    }
+  }
+  if (list.length === 0 && (legacy === "telegram" || legacy === "max")) {
+    list.push(legacy);
+  }
+  return list;
 }
 
 export function clearGuestOrderSession(slug: string, orderId: string) {

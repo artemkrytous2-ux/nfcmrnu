@@ -152,8 +152,9 @@ export function messengerLink(channel: OrderChannel, phone: string, message: str
 }
 
 /**
- * Клиентская связь с кассиром (telegram_enabled / max_enabled / order_enabled).
+ * Клиентская связь с кассиром (telegram_enabled / max_enabled).
  * Только кнопки «написать в Telegram/MAX» у гостя — НЕ каналы уведомлений владельцу.
+ * Флаги независимы: можно включить один, оба или ни одного.
  */
 export type OwnerClientContactChannels = {
   telegram: boolean;
@@ -164,6 +165,7 @@ export function resolveOwnerClientContactChannels(
   channels: OrderChannels,
   orderEnabled: boolean = true,
 ): OwnerClientContactChannels {
+  // order_enabled=false — приём заказов выключен; кнопок связи после заказа тоже нет.
   if (orderEnabled === false) {
     return { telegram: false, max: false };
   }
@@ -182,19 +184,30 @@ export function ownerClientContactChannelsList(
   return list;
 }
 
+/** Все включённые каналы связи гостя с кассиром (порядок: Telegram, затем MAX). */
+export function resolveOwnerCashierContactChannels(
+  channels: OrderChannels,
+  orderEnabled: boolean = true,
+): OrderChannel[] {
+  return ownerClientContactChannelsList(
+    resolveOwnerClientContactChannels(channels, orderEnabled),
+  );
+}
+
 /**
- * Канал для кнопки «Связаться с кассиром» у гостя.
- * Не зависит от способа оплаты и от подключённых ботов уведомлений.
- * Если включены оба клиентских канала — приоритет Telegram.
+ * @deprecated Для одной кнопки; предпочтите resolveOwnerCashierContactChannels.
+ * Если включены оба — возвращает Telegram (исторический приоритет).
  */
 export function resolveOwnerCashierContactChannel(
   channels: OrderChannels,
   orderEnabled: boolean = true,
 ): OrderChannel | null {
-  const list = ownerClientContactChannelsList(
-    resolveOwnerClientContactChannels(channels, orderEnabled),
-  );
-  return list[0] ?? null;
+  return resolveOwnerCashierContactChannels(channels, orderEnabled)[0] ?? null;
+}
+
+export function cashierContactButtonLabel(channel: OrderChannel) {
+  if (channel === "telegram") return "Связаться с кассиром через Telegram";
+  return "Связаться с кассиром через MAX";
 }
 
 /**

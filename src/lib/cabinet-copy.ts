@@ -40,6 +40,7 @@ export type CabinetCopy = {
   telegramOrders: string;
   maxOrders: string;
   acceptMessengerOrders: string;
+  cashierContactMethod: string;
   showCallButton: string;
   nameRequired: string;
   priceRequired: string;
@@ -109,9 +110,10 @@ const food: CabinetCopy = {
     "Эти данные относятся только к вашему заведению. Заказ по-прежнему приходит личным сообщением на номер кассира.",
   cashierPhone: "Телефон кассира",
   cashierPhoneRequired: "Введите номер телефона кассира",
-  telegramOrders: "Принимать заказы в Telegram",
-  maxOrders: "Принимать заказы в MAX",
+  telegramOrders: "Через Telegram",
+  maxOrders: "Через MAX",
   acceptMessengerOrders: "Принимать заказы через мессенджеры",
+  cashierContactMethod: "Способ связи с кассиром",
   showCallButton: "Показывать кнопку «Позвонить»",
   nameRequired: "Введите название блюда",
   priceRequired: "Введите цену",
@@ -182,9 +184,10 @@ const beauty: CabinetCopy = {
     "Эти данные относятся только к вашему заведению. Сообщение по-прежнему приходит личным сообщением на указанный номер.",
   cashierPhone: "Телефон для сообщений",
   cashierPhoneRequired: "Введите номер телефона для сообщений",
-  telegramOrders: "Принимать сообщения в Telegram",
-  maxOrders: "Принимать сообщения в MAX",
+  telegramOrders: "Через Telegram",
+  maxOrders: "Через MAX",
   acceptMessengerOrders: "Принимать заказы через мессенджеры",
+  cashierContactMethod: "Способ связи с кассиром",
   showCallButton: "Показывать кнопку «Позвонить»",
   nameRequired: "Введите название услуги",
   priceRequired: "Введите стоимость",

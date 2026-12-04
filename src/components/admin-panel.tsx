@@ -73,8 +73,8 @@ function settingsFromVenue(venue: Venue): OwnerSettings {
     phone: venue.phone,
     hours: venue.hours,
     orderPhone: venue.orderPhone,
-    telegram: orderEnabled && venue.channels.telegram,
-    max: orderEnabled && venue.channels.max,
+    telegram: venue.channels.telegram === true,
+    max: venue.channels.max === true,
     orderEnabled,
     callButtonEnabled: venue.callButtonEnabled,
   };
@@ -1292,13 +1292,12 @@ function MenuEditor({
           onSave={savePaymentSettings}
           contact={{
             orderPhone: settings.orderPhone,
-            orderEnabled: settings.orderEnabled,
             telegram: settings.telegram,
             max: settings.max,
             orderPhoneError,
             labels: {
               cashierPhone: copy.cashierPhone,
-              acceptMessengerOrders: copy.acceptMessengerOrders,
+              cashierContactMethod: copy.cashierContactMethod,
               telegramOrders: copy.telegramOrders,
               maxOrders: copy.maxOrders,
             },
@@ -1310,13 +1309,6 @@ function MenuEditor({
               setOrderPhoneError((current) =>
                 current ? cashierPhoneError(orderPhone, copy.cashierPhoneRequired) : "",
               );
-            },
-            onOrderEnabledChange: (orderEnabled) => {
-              setSettings((current) => ({
-                ...current,
-                orderEnabled,
-                ...(orderEnabled ? {} : { telegram: false, max: false }),
-              }));
             },
             onTelegramChange: (telegram) => {
               setSettings((current) => ({ ...current, telegram }));
@@ -1608,46 +1600,31 @@ function MenuEditor({
                 </p>
               ) : null}
             </Field>
-            <label className="flex items-center gap-3 text-sm">
-              <input
-                type="checkbox"
-                checked={settings.orderEnabled}
-                onChange={(event) => {
-                  const orderEnabled = event.target.checked;
-                  setSettings((current) => ({
-                    ...current,
-                    orderEnabled,
-                    ...(orderEnabled ? {} : { telegram: false, max: false }),
-                  }));
-                }}
-                className="size-4 accent-[#3dbe7a]"
-              />
-              {copy.acceptMessengerOrders}
-            </label>
-            <label
-              className={`flex items-center gap-3 text-sm ${settings.orderEnabled ? "" : "opacity-60"}`}
-            >
-              <input
-                type="checkbox"
-                checked={settings.telegram}
-                disabled={!settings.orderEnabled}
-                onChange={(event) => setSettings((current) => ({ ...current, telegram: event.target.checked }))}
-                className="size-4 accent-[#3dbe7a]"
-              />
-              Принимать заказы в Telegram
-            </label>
-            <label
-              className={`flex items-center gap-3 text-sm ${settings.orderEnabled ? "" : "opacity-60"}`}
-            >
-              <input
-                type="checkbox"
-                checked={settings.max}
-                disabled={!settings.orderEnabled}
-                onChange={(event) => setSettings((current) => ({ ...current, max: event.target.checked }))}
-                className="size-4 accent-[#3dbe7a]"
-              />
-              Принимать заказы в MAX
-            </label>
+            <div className="grid gap-3">
+              <p className="text-sm font-medium">{copy.cashierContactMethod}</p>
+              <label className="flex items-center gap-3 text-sm">
+                <input
+                  type="checkbox"
+                  checked={settings.telegram}
+                  onChange={(event) =>
+                    setSettings((current) => ({ ...current, telegram: event.target.checked }))
+                  }
+                  className="size-4 accent-[#3dbe7a]"
+                />
+                {copy.telegramOrders}
+              </label>
+              <label className="flex items-center gap-3 text-sm">
+                <input
+                  type="checkbox"
+                  checked={settings.max}
+                  onChange={(event) =>
+                    setSettings((current) => ({ ...current, max: event.target.checked }))
+                  }
+                  className="size-4 accent-[#3dbe7a]"
+                />
+                {copy.maxOrders}
+              </label>
+            </div>
             <label className="flex items-center gap-3 text-sm">
               <input
                 type="checkbox"
@@ -1740,13 +1717,12 @@ const tinyButton = `${panelBtnGhostClass} gap-1.5 px-3 text-muted`;
 
 type OwnerCashierContactProps = {
   orderPhone: string;
-  orderEnabled: boolean;
   telegram: boolean;
   max: boolean;
   orderPhoneError: string;
   labels: {
     cashierPhone: string;
-    acceptMessengerOrders: string;
+    cashierContactMethod: string;
     telegramOrders: string;
     maxOrders: string;
   };
@@ -1754,7 +1730,6 @@ type OwnerCashierContactProps = {
   saveError: string;
   saveMessage: string;
   onOrderPhoneChange: (orderPhone: string) => void;
-  onOrderEnabledChange: (orderEnabled: boolean) => void;
   onTelegramChange: (telegram: boolean) => void;
   onMaxChange: (max: boolean) => void;
   onSaveContact: () => void;
@@ -1973,11 +1948,11 @@ function OwnerPaymentSettingsSection({
 
           <div className="panel-nested grid gap-4 border-dashed">
             <div>
-              <p className="text-sm font-medium">Связь с кассиром</p>
+              <p className="text-sm font-medium">{contact.labels.cashierContactMethod}</p>
               <p className="mt-1 text-sm leading-6 text-muted">
-                Как гость сам связывается с кассиром: телефон для звонка и мессенджеры для сообщения.
-                Не влияет на то, куда вам приходят уведомления о заказах — боты подключаются в блоке
-                ниже.
+                Как гость сам связывается с кассиром после заказа. Можно включить один канал, оба
+                или ни одного. Не влияет на уведомления о заказах владельцу — боты подключаются в
+                блоке ниже.
               </p>
             </div>
             <Field label={contact.labels.cashierPhone}>
@@ -1999,32 +1974,18 @@ function OwnerPaymentSettingsSection({
             <label className="flex items-center gap-3 text-sm">
               <input
                 type="checkbox"
-                checked={contact.orderEnabled}
-                disabled={contact.saving}
-                onChange={(event) => contact.onOrderEnabledChange(event.target.checked)}
-                className="size-4 accent-[#3dbe7a]"
-              />
-              {contact.labels.acceptMessengerOrders}
-            </label>
-            <label
-              className={`flex items-center gap-3 text-sm ${contact.orderEnabled ? "" : "opacity-60"}`}
-            >
-              <input
-                type="checkbox"
                 checked={contact.telegram}
-                disabled={!contact.orderEnabled || contact.saving}
+                disabled={contact.saving}
                 onChange={(event) => contact.onTelegramChange(event.target.checked)}
                 className="size-4 accent-[#3dbe7a]"
               />
               {contact.labels.telegramOrders}
             </label>
-            <label
-              className={`flex items-center gap-3 text-sm ${contact.orderEnabled ? "" : "opacity-60"}`}
-            >
+            <label className="flex items-center gap-3 text-sm">
               <input
                 type="checkbox"
                 checked={contact.max}
-                disabled={!contact.orderEnabled || contact.saving}
+                disabled={contact.saving}
                 onChange={(event) => contact.onMaxChange(event.target.checked)}
                 className="size-4 accent-[#3dbe7a]"
               />

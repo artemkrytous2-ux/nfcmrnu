@@ -134,9 +134,10 @@ async function processOneJob(
     return markFailed(admin, job, "order missing", false);
   }
 
+  const venueName = await loadBusinessName(admin, job.business_id);
   const payment = await loadLatestPayment(admin, job.order_id, job.business_id);
   const items = await loadOrderItems(admin, job.order_id);
-  const text = formatOrderMessage(order, items, recipient.label, payment);
+  const text = formatOrderMessage(order, items, recipient.label, payment, venueName);
   const replyMarkup = buildOrderInlineKeyboard(order.id, {
     orderStatus: order.status,
     paymentMethod: payment?.method ?? null,
@@ -257,6 +258,18 @@ async function loadOrder(
   };
 }
 
+async function loadBusinessName(admin: SupabaseClient, businessId: string): Promise<string> {
+  const { data, error } = await admin
+    .from("businesses")
+    .select("name")
+    .eq("id", businessId)
+    .maybeSingle();
+
+  if (error || !data || typeof data.name !== "string") return "Заведение";
+  const name = data.name.trim();
+  return name || "Заведение";
+}
+
 async function loadLatestPayment(
   admin: SupabaseClient,
   orderId: string,
@@ -291,14 +304,18 @@ async function loadOrderItems(admin: SupabaseClient, orderId: string): Promise<O
   }));
 }
 
-function formatOrderMessage(
+/** Pure formatter for order Telegram text (exported for isolation checks). */
+export function formatOrderMessage(
   order: OrderRow,
   items: OrderItemRow[],
   recipientLabel: string,
   payment: PaymentRow | null,
+  venueName: string,
 ) {
   const code = shortOrderCode(order.id);
   const lines: string[] = [];
+  const venue = clip(venueName.trim() || "Заведение", 80);
+  lines.push(`🏪 Заведение: ${venue}`);
   lines.push(`NFCMENU · новый заказ #${code}`);
   if (recipientLabel.trim()) lines.push(`Чат: ${clip(recipientLabel.trim(), 80)}`);
   lines.push(`Самовывоз: ${pickupLabel(order.pickup, order.pickup_time)}`);

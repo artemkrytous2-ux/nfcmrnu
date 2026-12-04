@@ -13,6 +13,9 @@ export const TELEGRAM_LINK_MAX_OPEN = 3;
 export const TELEGRAM_LINK_MAX_PER_HOUR = 10;
 export const TELEGRAM_LINK_LABEL_MAX = 80;
 
+/** Matches business_bot_link_tokens.link_kind / recipients.recipient_role (migration 69). */
+export type TelegramLinkKind = "owner" | "cashier";
+
 export type TelegramLinkTokenMaterial = {
   /** One-time start payload; never persist or log. */
   raw: string;
@@ -20,6 +23,19 @@ export type TelegramLinkTokenMaterial = {
   tokenHash: string;
   expiresAt: Date;
 };
+
+/** Default owner when omitted — keeps existing owner self-link clients working. */
+export function normalizeTelegramLinkKind(
+  value: unknown,
+): { ok: true; kind: TelegramLinkKind } | { ok: false } {
+  if (value === undefined || value === null || value === "") {
+    return { ok: true, kind: "owner" };
+  }
+  if (typeof value !== "string") return { ok: false };
+  const kind = value.trim().toLowerCase();
+  if (kind === "owner" || kind === "cashier") return { ok: true, kind };
+  return { ok: false };
+}
 
 /** Stage 59/60 contract: SHA-256 hex of the exact Telegram start payload (UTF-8). */
 export function hashTelegramStartPayload(raw: string) {

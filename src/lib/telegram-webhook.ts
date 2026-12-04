@@ -33,9 +33,15 @@ type ConsumeOk = {
   ok: true;
   already_linked: boolean;
   business_id?: string;
+  business_name?: string;
   recipient_id?: string;
   channel?: string;
+  recipient_role?: string;
+  link_kind?: string;
 };
+
+const TELEGRAM_CHAT_IN_USE_MESSAGE =
+  "Этот Telegram уже подключён к другому заведению. Сначала отключите предыдущую привязку";
 
 /**
  * Verify X-Telegram-Bot-Api-Secret-Token against TELEGRAM_WEBHOOK_SECRET.
@@ -90,7 +96,7 @@ export async function handleTelegramWebhookUpdate(
   if (!start.payload) {
     await sendTelegramMessage(
       chatId,
-      "Чтобы подключить заведение, откройте ссылку из кабинета NFCMENU и нажмите Start.",
+      "Чтобы подключиться, откройте персональную ссылку из кабинета владельца NFCMENU и нажмите Start.",
     );
     return { httpStatus: 200, body: { ok: true } };
   }
@@ -107,15 +113,19 @@ export async function handleTelegramWebhookUpdate(
   const consume = await consumeLinkToken(admin, tokenHash, chatId);
 
   if (consume.kind === "linked") {
-    const text = consume.alreadyLinked
-      ? "Этот чат уже подключён к заведению NFCMENU. Уведомления о заказах будут приходить сюда."
-      : "Telegram подключён к заведению NFCMENU. Уведомления о новых заказах будут приходить сюда.";
+    const venue = sanitizeVenueName(consume.businessName);
+    const text = linkedConfirmationText(venue, consume.alreadyLinked, consume.role);
     const sent = await sendTelegramMessage(chatId, text);
     // Binding already committed in RPC. If send fails, 503 lets Telegram retry;
     // retry hits "already used" + active recipient → confirmation without re-linking.
     if (!sent.ok) {
       return { httpStatus: 503, body: { ok: false } };
     }
+    return { httpStatus: 200, body: { ok: true } };
+  }
+
+  if (consume.kind === "chat_in_use") {
+    await sendTelegramMessage(chatId, TELEGRAM_CHAT_IN_USE_MESSAGE);
     return { httpStatus: 200, body: { ok: true } };
   }
 
@@ -126,8 +136,8 @@ export async function handleTelegramWebhookUpdate(
     const linked = await chatLinkedForConsumedToken(admin, tokenHash, chatId);
     await sendTelegramMessage(
       chatId,
-      linked
-        ? "Этот чат уже подключён к заведению NFCMENU."
+      linked.ok
+        ? `Этот чат уже подключён к заведению «${sanitizeVenueName(linked.businessName)}».`
         : "Ссылка уже использована или недействительна. Создайте новую ссылку в кабинете NFCMENU.",
     );
     return { httpStatus: 200, body: { ok: true } };
@@ -288,7 +298,13 @@ function extractMessage(update: unknown): { chatId: string; chatType: string; te
 }
 
 type ConsumeOutcome =
-  | { kind: "linked"; alreadyLinked: boolean }
+  | {
+      kind: "linked";
+      alreadyLinked: boolean;
+      businessName: string;
+      role: "owner" | "cashier";
+    }
+  | { kind: "chat_in_use" }
   | { kind: "already_used" }
   | { kind: "expired" }
   | { kind: "unavailable" }
@@ -307,17 +323,28 @@ async function consumeLinkToken(
 
   if (!error && data && typeof data === "object" && (data as ConsumeOk).ok === true) {
     const row = data as ConsumeOk;
-    return { kind: "linked", alreadyLinked: row.already_linked === true };
+    const role =
+      row.recipient_role === "cashier" || row.link_kind === "cashier" ? "cashier" : "owner";
+    return {
+      kind: "linked",
+      alreadyLinked: row.already_linked === true,
+      businessName: typeof row.business_name === "string" ? row.business_name : "Заведение",
+      role,
+    };
   }
 
-  const message = (error?.message ?? "").toLowerCase();
-  if (message.includes("уже использован")) return { kind: "already_used" };
-  if (message.includes("истёк") || message.includes("истек")) return { kind: "expired" };
-  if (message.includes("недоступно")) return { kind: "unavailable" };
+  const message = error?.message ?? "";
+  const lower = message.toLowerCase();
+  if (lower.includes("уже подключён к другому заведению") || lower.includes("уже подключен к другому заведению")) {
+    return { kind: "chat_in_use" };
+  }
+  if (lower.includes("уже использован")) return { kind: "already_used" };
+  if (lower.includes("истёк") || lower.includes("истек")) return { kind: "expired" };
+  if (lower.includes("недоступно")) return { kind: "unavailable" };
   if (
-    message.includes("недействителен") ||
-    message.includes("некорректный токен") ||
-    message.includes("некорректный telegram")
+    lower.includes("недействителен") ||
+    lower.includes("некорректный токен") ||
+    lower.includes("некорректный telegram")
   ) {
     return { kind: "invalid" };
   }
@@ -335,17 +362,17 @@ async function chatLinkedForConsumedToken(
   admin: SupabaseClient,
   tokenHash: string,
   chatId: string,
-) {
+): Promise<{ ok: true; businessName: string } | { ok: false }> {
   const { data: token, error: tokenError } = await admin
     .from("business_bot_link_tokens")
     .select("business_id, consumed_at, consumed_external_chat_id")
     .eq("token_hash", tokenHash)
     .maybeSingle();
 
-  if (tokenError || !token) return false;
-  if (token.consumed_at == null) return false;
-  if (typeof token.business_id !== "string" || !token.business_id) return false;
-  if (token.consumed_external_chat_id !== chatId) return false;
+  if (tokenError || !token) return { ok: false };
+  if (token.consumed_at == null) return { ok: false };
+  if (typeof token.business_id !== "string" || !token.business_id) return { ok: false };
+  if (token.consumed_external_chat_id !== chatId) return { ok: false };
 
   const { data: recipients, error: recipientError } = await admin
     .from("business_notification_recipients")
@@ -356,6 +383,42 @@ async function chatLinkedForConsumedToken(
     .eq("active", true)
     .limit(1);
 
-  if (recipientError || !Array.isArray(recipients) || recipients.length === 0) return false;
-  return typeof recipients[0]?.id === "string";
+  if (recipientError || !Array.isArray(recipients) || recipients.length === 0) {
+    return { ok: false };
+  }
+  if (typeof recipients[0]?.id !== "string") return { ok: false };
+
+  const { data: business } = await admin
+    .from("businesses")
+    .select("name")
+    .eq("id", token.business_id)
+    .maybeSingle();
+
+  const businessName =
+    business && typeof business.name === "string" && business.name.trim()
+      ? business.name.trim()
+      : "Заведение";
+
+  return { ok: true, businessName };
+}
+
+function sanitizeVenueName(value: string | undefined | null) {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  if (!trimmed) return "Заведение";
+  return trimmed.replace(/[<>\n\r]/g, "").slice(0, 80);
+}
+
+function linkedConfirmationText(
+  venue: string,
+  alreadyLinked: boolean,
+  role: "owner" | "cashier",
+) {
+  if (role === "cashier") {
+    return alreadyLinked
+      ? `Этот чат уже подключён как кассир к заведению «${venue}». Уведомления о заказах будут приходить сюда.`
+      : `Вы подключены как кассир к заведению «${venue}». Уведомления о новых заказах будут приходить сюда.`;
+  }
+  return alreadyLinked
+    ? `Этот чат уже подключён к заведению «${venue}». Уведомления о заказах будут приходить сюда.`
+    : `Telegram подключён к заведению «${venue}». Уведомления о новых заказах будут приходить сюда.`;
 }

@@ -1,7 +1,12 @@
 const STATIC_CACHE = "nfcmenu-static-v1";
 const OFFLINE_CACHE = "nfcmenu-offline-v1";
 const VENUE_ICON_CACHE = "nfcmenu-venue-icons-v1";
-const CURRENT_CACHES = new Set([STATIC_CACHE, OFFLINE_CACHE, VENUE_ICON_CACHE]);
+/** Optimized menu dish/banner responses from `/_next/image` (AVIF/WebP). Bump on strategy change. */
+const MENU_IMAGE_CACHE = "nfcmenu-menu-images-v1";
+const CURRENT_CACHES = new Set([STATIC_CACHE, OFFLINE_CACHE, VENUE_ICON_CACHE, MENU_IMAGE_CACHE]);
+
+/** Cap entries so iOS/Android PWA storage does not grow without bound. */
+const MENU_IMAGE_CACHE_MAX_ENTRIES = 80;
 
 const PRECACHE = [
   "/offline.html",
@@ -42,7 +47,12 @@ self.addEventListener("fetch", (event) => {
   if (hasCredentialHeaders(request)) return;
   if (isPrivatePath(url.pathname)) return;
   if (isNextDataRequest(request, url)) return;
-  // Dynamic image optimizer is not content-hashed like /_next/static — leave to network.
+
+  // Menu photo optimizer only — other /_next/image (if any) stays on the network.
+  if (isMenuPhotoImageRequest(url)) {
+    event.respondWith(cacheFirstMenuImage(request));
+    return;
+  }
   if (isNextImageOptimizer(url.pathname)) return;
 
   if (isVersionedStatic(url.pathname)) {
@@ -102,6 +112,44 @@ function isNextImageOptimizer(pathname) {
   return pathname === "/_next/image";
 }
 
+/**
+ * Same-origin `/_next/image` for public menu-photos only.
+ * Full request URL (including `url`, `w`, `q`) is the cache key — sizes stay distinct.
+ */
+function isMenuPhotoImageRequest(url) {
+  if (!isNextImageOptimizer(url.pathname)) return false;
+  const w = url.searchParams.get("w");
+  const q = url.searchParams.get("q");
+  const src = url.searchParams.get("url");
+  if (!w || !q || !src) return false;
+  if (!/^\d+$/.test(w) || !/^\d+$/.test(q)) return false;
+  return isMenuPhotosPublicUrl(src);
+}
+
+function isMenuPhotosPublicUrl(raw) {
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return false;
+  }
+  if (decoded.includes("..")) return false;
+  if (!decoded.includes("/storage/v1/object/public/menu-photos/")) return false;
+  try {
+    if (decoded.startsWith("/sb/storage/v1/object/public/menu-photos/")) return true;
+    const parsed = new URL(decoded);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.hostname.endsWith(".supabase.co")) return true;
+    if (parsed.hostname === "nfcmenu.pro" && parsed.pathname.startsWith("/sb/storage/v1/object/public/menu-photos/")) {
+      return true;
+    }
+    return false;
+  } catch {
+    // Relative /sb/... already handled; reject anything else unparseable as absolute.
+    return decoded.startsWith("/sb/storage/v1/object/public/menu-photos/");
+  }
+}
+
 function isDefaultPwaIcon(pathname) {
   return /^\/icons\/icon-(180|192|512)\.png$/.test(pathname);
 }
@@ -119,6 +167,43 @@ function canStore(request, response) {
   if (hasCredentialHeaders(request)) return false;
   if (response.headers.has("set-cookie")) return false;
   return true;
+}
+
+function canStoreMenuImage(request, response) {
+  if (!canStore(request, response)) return false;
+  const contentType = (response.headers.get("content-type") || "").toLowerCase();
+  if (!contentType.startsWith("image/")) return false;
+  // Reject empty bodies when length is known (opaque/missing length still allowed if type is image/*).
+  const lengthHeader = response.headers.get("content-length");
+  if (lengthHeader !== null && lengthHeader !== undefined && lengthHeader !== "") {
+    const length = Number(lengthHeader);
+    if (!Number.isFinite(length) || length <= 0) return false;
+  }
+  return true;
+}
+
+async function cacheFirstMenuImage(request) {
+  const cache = await caches.open(MENU_IMAGE_CACHE);
+  // Default match uses the full URL (search params) and respects Vary (e.g. Accept → AVIF vs WebP).
+  const cached = await cache.match(request);
+  if (cached) return cached;
+
+  const response = await fetch(request);
+  if (canStoreMenuImage(request, response)) {
+    await cache.put(request, response.clone());
+    await trimCache(cache, MENU_IMAGE_CACHE_MAX_ENTRIES);
+  }
+  return response;
+}
+
+/** Drop oldest entries (Cache.keys insertion order) when over the cap. */
+async function trimCache(cache, maxEntries) {
+  const keys = await cache.keys();
+  if (keys.length <= maxEntries) return;
+  const excess = keys.length - maxEntries;
+  for (let index = 0; index < excess; index += 1) {
+    await cache.delete(keys[index]);
+  }
 }
 
 async function cacheFirst(request, cacheName) {

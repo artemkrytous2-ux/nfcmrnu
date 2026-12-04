@@ -8,6 +8,9 @@ import { venuePhoneHref } from "@/lib/order";
 import { menuPhotoUrl } from "@/lib/photos";
 import { useCart } from "@/lib/use-cart";
 
+/** First-row cards (2 cols × 2) on a phone — high priority, rest stay lazy. */
+const PRIORITY_DISH_COUNT = 4;
+
 export function MenuBoard({
   menu,
   ready,
@@ -55,6 +58,14 @@ export function MenuBoard({
     if (resolvedCategoryId) ids.add(resolvedCategoryId);
     return ids;
   }, [visitedCategoryIds, resolvedCategoryId]);
+
+  /** Stable set: first N dishes of the initial category only (first paint / LCP helpers). */
+  const priorityDishIds = useMemo(() => {
+    const firstCategoryId = categories[0]?.id;
+    if (!firstCategoryId) return new Set<string>();
+    const dishes = dishesByCategory.get(firstCategoryId) ?? [];
+    return new Set(dishes.slice(0, PRIORITY_DISH_COUNT).map((dish) => dish.id));
+  }, [categories, dishesByCategory]);
 
   const selectCategory = (id: string) => {
     setCategoryId(id);
@@ -194,6 +205,7 @@ export function MenuBoard({
                         alt={dish.name}
                         className="aspect-[1.05/1] rounded-[16px]"
                         sizes="(max-width: 440px) 50vw, 210px"
+                        priority={priorityDishIds.has(dish.id)}
                       />
                       <div className="flex flex-1 flex-col px-1.5 pt-3 pb-1.5">
                         <h3 className="text-[13px] leading-[1.15] font-extrabold tracking-[0.01em] uppercase">

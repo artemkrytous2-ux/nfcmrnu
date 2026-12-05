@@ -899,7 +899,7 @@ export function OrderCart({
           disabled={pending || Boolean(placed)}
           className="menu-on-accent mt-5 flex h-14 w-full items-center justify-center rounded-full bg-accent text-[17px] font-semibold disabled:opacity-60"
         >
-          {pending ? "Сохраняем заказ…" : placed ? `Заказ № ${placed.orderCode} принят` : "Отправить заказ"}
+          {pending ? "Сохраняем заказ…" : placed ? "Заказ принят" : "Отправить заказ"}
         </button>
         {callHref ? (
           <a
@@ -1373,16 +1373,12 @@ function CashierContactBlock({
 
   return (
     <div className="mt-4 grid gap-2">
-      {actions.map((item, index) => (
+      {actions.map((item) => (
         <button
           key={item.key}
           type="button"
           onClick={() => onOpen(item.href)}
-          className={
-            index === 0
-              ? "menu-on-accent flex h-12 w-full items-center justify-center rounded-full bg-accent px-4 text-center text-[15px] font-semibold leading-5"
-              : "flex h-12 w-full items-center justify-center rounded-full border border-line bg-card px-4 text-center text-[15px] font-semibold leading-5 text-foreground"
-          }
+          className="menu-on-accent flex h-12 w-full items-center justify-center rounded-full bg-accent px-4 text-center text-[15px] font-semibold leading-5"
         >
           {item.label}
         </button>

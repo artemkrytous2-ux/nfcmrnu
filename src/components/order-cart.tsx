@@ -468,6 +468,8 @@ export function OrderCart({
   const openConfirm = () => {
     if (pending || placed) return;
     if (!validateCheckout()) return;
+    // Drop any password-manager autofill that landed in the honeypot while the guest typed.
+    setWebsite("");
     setConfirmOpen(true);
   };
 
@@ -498,6 +500,9 @@ export function OrderCart({
 
     setError("");
     setPending(true);
+    // Always POST an empty honeypot. Autofill must not fail a real guest after the confirm delay.
+    // Server still rejects non-empty `website` from bots that craft their own JSON body.
+    setWebsite("");
 
     try {
       const response = await fetch(`/api/m/${encodeURIComponent(slug)}/orders`, {
@@ -512,7 +517,7 @@ export function OrderCart({
           comment,
           paymentMethod: paymentMethods.length > 0 ? paymentMethod : null,
           items: lines.map((line) => ({ productId: line.id, quantity: line.quantity })),
-          website,
+          website: "",
           formOpenedAt: formOpenedAtRef.current,
           formOpenedSig: formOpenedSigRef.current,
         }),
@@ -839,18 +844,30 @@ export function OrderCart({
           />
         </label>
 
-        {/* Honeypot for simple bots — hidden from guests, must stay empty. */}
+        {/*
+          Honeypot for crude bots. Avoid name/labels like "website"/"url" — managers autofill them
+          during the confirm-modal delay. API field stays `website`; legitimate POST always sends "".
+        */}
         <div
           aria-hidden="true"
           className="absolute -left-[10000px] top-auto h-0 w-0 overflow-hidden"
         >
-          <label>
-            Website
+          <label htmlFor="nfcmenu-order-hp">
+            Company profile
             <input
+              id="nfcmenu-order-hp"
               type="text"
-              name="website"
+              name="nfcmenu_hp_company_profile"
               tabIndex={-1}
-              autoComplete="off"
+              autoComplete="new-password"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              inputMode="text"
+              data-lpignore="true"
+              data-1p-ignore="true"
+              data-bwignore="true"
+              data-form-type="other"
               value={website}
               onChange={(event) => setWebsite(event.target.value)}
             />

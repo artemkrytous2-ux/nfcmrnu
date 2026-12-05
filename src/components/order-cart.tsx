@@ -111,6 +111,8 @@ export function OrderCart({
   const [transferFetchKey, setTransferFetchKey] = useState(0);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  /** Guest review step — no order API until explicit confirm. */
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [placed, setPlaced] = useState<PlacedOrderInfo | null>(() =>
     placedFromSession(slug, venue),
   );
@@ -185,9 +187,13 @@ export function OrderCart({
 
   useEffect(() => {
     if (!placed || statusTerminal || placed.status !== "new") return;
-    setCancelClockMs(Date.now());
-    const id = window.setInterval(() => setCancelClockMs(Date.now()), 250);
-    return () => window.clearInterval(id);
+    const tick = () => setCancelClockMs(Date.now());
+    const startId = window.setTimeout(tick, 0);
+    const id = window.setInterval(tick, 250);
+    return () => {
+      window.clearTimeout(startId);
+      window.clearInterval(id);
+    };
   }, [placed?.orderId, placed?.status, statusTerminal]);
 
   useEffect(() => {
@@ -429,36 +435,65 @@ export function OrderCart({
     document.getElementById("order")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const submit = async () => {
-    if (pending) return;
+  const validateCheckout = () => {
     if (lines.length === 0) {
       setError("Добавьте хотя бы одно блюдо");
-      return;
+      return false;
     }
     if (!name.trim()) {
       setError("Напишите, как к вам обращаться");
-      return;
+      return false;
     }
     if (phoneDigits(phone).length < 11) {
       setError("Введите телефон полностью");
-      return;
+      return false;
     }
     if (pickup === "time" && !pickupTime) {
       setError("Укажите время, к которому собрать заказ");
-      return;
+      return false;
     }
     if (paymentMethods.length > 0 && !paymentMethod) {
       setError("Выберите способ оплаты");
+      return false;
+    }
+    if (formOpenedAtRef.current === null) {
+      setError("Подождите секунду и отправьте заказ снова");
+      return false;
+    }
+    setError("");
+    return true;
+  };
+
+  /** Opens confirmation only — does not create an order or notify Telegram. */
+  const openConfirm = () => {
+    if (pending || placed) return;
+    if (!validateCheckout()) return;
+    setConfirmOpen(true);
+  };
+
+  const closeConfirm = () => {
+    if (pending) return;
+    setConfirmOpen(false);
+  };
+
+  useEffect(() => {
+    if (!confirmOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !pending) setConfirmOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [confirmOpen, pending]);
+
+  const submit = async () => {
+    if (pending) return;
+    if (!validateCheckout()) {
+      setConfirmOpen(false);
       return;
     }
 
     if (!idempotencyKeyRef.current) {
       idempotencyKeyRef.current = newGuestOrderIdempotencyKey();
-    }
-
-    if (formOpenedAtRef.current === null) {
-      setError("Подождите секунду и отправьте заказ снова");
-      return;
     }
 
     setError("");
@@ -608,6 +643,7 @@ export function OrderCart({
       setCancelPending(false);
       cancelInFlightRef.current = false;
       setCancelClockMs(Date.now());
+      setConfirmOpen(false);
       onClear();
     } catch {
       setError("Нет связи с сервером. Проверьте интернет и нажмите ещё раз — заказ не продублируется.");
@@ -839,10 +875,10 @@ export function OrderCart({
           </div>
         ) : null}
 
-        {error ? <p className="menu-danger mt-4 text-sm">{error}</p> : null}
+        {error && !confirmOpen ? <p className="menu-danger mt-4 text-sm">{error}</p> : null}
         <button
           type="button"
-          onClick={() => void submit()}
+          onClick={openConfirm}
           disabled={pending || Boolean(placed)}
           className="menu-on-accent mt-5 flex h-14 w-full items-center justify-center rounded-full bg-accent text-[17px] font-semibold disabled:opacity-60"
         >
@@ -970,7 +1006,7 @@ export function OrderCart({
         </p>
       </section>
 
-      {count > 0 && !barHidden ? (
+      {count > 0 && !barHidden && !confirmOpen ? (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-background/95 px-4 py-3 backdrop-blur-md pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <button
             type="button"
@@ -982,6 +1018,93 @@ export function OrderCart({
             </span>
             <span className="text-sm font-semibold">{formatPrice(total)}</span>
           </button>
+        </div>
+      ) : null}
+
+      {confirmOpen ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
+          <button
+            type="button"
+            aria-label="Закрыть подтверждение"
+            className="absolute inset-0 bg-black/55"
+            disabled={pending}
+            onClick={closeConfirm}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="guest-order-confirm-title"
+            className="relative z-10 flex max-h-[92dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-t-[22px] border border-line bg-background sm:mx-4 sm:rounded-[22px]"
+          >
+            <div className="border-b border-line px-4 py-4 sm:px-5">
+              <h3
+                id="guest-order-confirm-title"
+                className="text-[18px] leading-tight font-extrabold tracking-[-0.02em]"
+              >
+                Подтверждение заказа
+              </h3>
+              <p className="mt-2 text-sm leading-5 text-muted">
+                Проверьте состав и способ оплаты перед отправкой.
+              </p>
+            </div>
+
+            <div className="overflow-y-auto px-4 py-4 sm:px-5">
+              <p className="text-[12px] font-medium tracking-[0.08em] text-muted uppercase">Состав</p>
+              <ul className="mt-3 divide-y divide-line">
+                {lines.map((line) => (
+                  <li key={line.id} className="flex items-start justify-between gap-3 py-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium break-words">{line.name}</p>
+                      <p className="mt-1 text-xs text-muted">
+                        {formatPrice(line.price)} × {line.quantity}
+                      </p>
+                    </div>
+                    <p className="shrink-0 text-sm font-semibold">{formatPrice(lineTotal(line))}</p>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="menu-on-accent mt-4 flex items-center justify-between rounded-2xl bg-accent px-4 py-3.5">
+                <span className="text-sm font-medium">Итого</span>
+                <span className="text-[17px] font-extrabold">{formatPrice(total)}</span>
+              </div>
+
+              {paymentMethod ? (
+                <p className="mt-4 text-sm leading-5 text-foreground">
+                  <span className="text-muted">Оплата: </span>
+                  <span className="font-medium">{guestPaymentMethodLabel[paymentMethod]}</span>
+                </p>
+              ) : null}
+
+              <div className="mt-4 rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3">
+                <p className="text-sm leading-5 text-foreground">
+                  После подтверждения заказ сразу отправится заведению. Изменить его самостоятельно
+                  будет нельзя.
+                </p>
+              </div>
+
+              {error ? <p className="menu-danger mt-4 text-sm">{error}</p> : null}
+            </div>
+
+            <div className="flex flex-col gap-2 border-t border-line px-4 py-4 sm:px-5 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => void submit()}
+                className="menu-on-accent flex h-14 w-full items-center justify-center rounded-full bg-accent text-[17px] font-semibold disabled:opacity-60"
+              >
+                {pending ? "Отправляем заказ…" : "Подтвердить и отправить заказ"}
+              </button>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={closeConfirm}
+                className="flex h-12 w-full items-center justify-center rounded-full border border-line bg-card text-[15px] font-medium text-foreground disabled:opacity-60"
+              >
+                Вернуться и изменить
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
     </>

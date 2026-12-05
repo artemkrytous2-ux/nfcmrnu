@@ -17,6 +17,11 @@ export type GuestOrderSessionRecord = {
   contactChannel?: "telegram" | "max" | "";
   /** Включённые каналы связи с кассиром на момент заказа. */
   contactChannels?: Array<"telegram" | "max">;
+  /**
+   * Optional hint from place response (ISO). Not authoritative —
+   * always refresh cancelAvailableUntil via status API after reload.
+   */
+  createdAt?: string;
 };
 
 export function guestOrderStatusLabel(status: string): string {
@@ -64,6 +69,10 @@ export function saveGuestOrderSession(record: GuestOrderSessionRecord) {
     record.contactChannel,
   );
   const contactChannel = contactChannels[0] ?? "";
+  const createdAt =
+    typeof record.createdAt === "string" && Number.isFinite(Date.parse(record.createdAt))
+      ? new Date(record.createdAt).toISOString()
+      : undefined;
 
   const payload: GuestOrderSessionRecord = {
     slug,
@@ -73,6 +82,7 @@ export function saveGuestOrderSession(record: GuestOrderSessionRecord) {
     paymentMethod,
     contactChannel,
     contactChannels,
+    ...(createdAt ? { createdAt } : {}),
   };
 
   try {
@@ -126,6 +136,10 @@ export function loadGuestOrderSession(slug: string, orderId: string): GuestOrder
       parsed.contactChannel,
     );
     const contactChannel = contactChannels[0] ?? "";
+    const createdAt =
+      typeof parsed.createdAt === "string" && Number.isFinite(Date.parse(parsed.createdAt))
+        ? new Date(parsed.createdAt).toISOString()
+        : undefined;
     return {
       slug: normalizedSlug,
       orderId: normalizedOrderId,
@@ -134,6 +148,7 @@ export function loadGuestOrderSession(slug: string, orderId: string): GuestOrder
       paymentMethod,
       contactChannel,
       contactChannels,
+      ...(createdAt ? { createdAt } : {}),
     };
   } catch {
     return null;

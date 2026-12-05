@@ -10,6 +10,7 @@ import {
   normalizeGuestOrderStatus,
   type GuestOrderStatus,
 } from "@/lib/guest-order-session";
+import { computeCancelAvailableUntil } from "@/lib/guest-cancel-window";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IDEMPOTENCY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -36,6 +37,10 @@ export type GetGuestOrderStatusResult =
       paymentMethod: GuestPaymentMethod | null;
       paymentStatus: string | null;
       transfer: PublicTransferDetails | null;
+      /** ISO — orders.created_at from DB. */
+      createdAt: string | null;
+      /** ISO — created_at + 30s; UI timer only; cancel still enforced by RPC. */
+      cancelAvailableUntil: string | null;
     }
   | { ok: false; status: number; message: string };
 
@@ -109,7 +114,7 @@ export async function getGuestOrderStatus(
 
   const { data: order, error: orderError } = await admin
     .from("orders")
-    .select("status")
+    .select("status, created_at")
     .eq("id", orderId)
     .eq("business_id", businessId)
     .maybeSingle();
@@ -123,6 +128,12 @@ export async function getGuestOrderStatus(
   if (!status) {
     return notFound();
   }
+
+  const createdAt =
+    typeof order.created_at === "string" && order.created_at.trim()
+      ? new Date(order.created_at).toISOString()
+      : null;
+  const cancelAvailableUntil = computeCancelAvailableUntil(createdAt);
 
   const payment = await loadLatestPayment(admin, orderId, businessId);
   const paymentMethod = payment?.method ?? null;
@@ -138,6 +149,8 @@ export async function getGuestOrderStatus(
     paymentMethod,
     paymentStatus,
     transfer,
+    createdAt,
+    cancelAvailableUntil,
   };
 }
 

@@ -46,6 +46,8 @@ export async function POST(
     paymentMethod: result.paymentMethod,
     paymentStatus: result.paymentStatus,
     transfer: result.transfer,
+    createdAt: result.createdAt,
+    cancelAvailableUntil: result.cancelAvailableUntil,
   });
 }
 

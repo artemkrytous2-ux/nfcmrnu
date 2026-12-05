@@ -22,6 +22,7 @@ import {
 } from "@/lib/order";
 import { createServiceRoleClient } from "@/lib/supabase-service-role";
 import { PUBLIC_MENU_SLUG_PATTERN } from "@/lib/public-menu";
+import { computeCancelAvailableUntil } from "@/lib/guest-cancel-window";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IDEMPOTENCY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -73,6 +74,10 @@ export type GuestOrderResult = {
   notificationChannels: Array<"telegram" | "max">;
   items: { name: string; unitPrice: number; quantity: number }[];
   replay: boolean;
+  /** ISO orders.created_at — для UI таймера отмены (источник истины на status/cancel). */
+  createdAt: string | null;
+  /** ISO created_at + 30s. */
+  cancelAvailableUntil: string | null;
 };
 
 export type PlaceGuestOrderResult =
@@ -273,6 +278,8 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
   }
 
   const details = await loadOrderDetails(admin, placed.orderId);
+  const createdAt = details?.createdAt ?? null;
+  const cancelAvailableUntil = computeCancelAvailableUntil(createdAt);
   if (!details) {
     return {
       ok: true,
@@ -286,6 +293,8 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
         notificationChannels,
         items: [],
         replay: placed.replay,
+        createdAt,
+        cancelAvailableUntil,
       },
     };
   }
@@ -302,6 +311,8 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
       notificationChannels,
       items: details.items,
       replay: placed.replay,
+      createdAt,
+      cancelAvailableUntil,
     },
   };
 }
@@ -351,7 +362,7 @@ async function loadOrderDetails(
 ) {
   const { data: orderRow, error: orderError } = await admin
     .from("orders")
-    .select("id, total")
+    .select("id, total, created_at")
     .eq("id", orderId)
     .maybeSingle();
   if (orderError || !orderRow || typeof orderRow.total !== "number") return null;
@@ -363,8 +374,14 @@ async function loadOrderDetails(
     .order("product_name", { ascending: true });
   if (itemsError || !Array.isArray(itemRows) || itemRows.length === 0) return null;
 
+  const createdAt =
+    typeof orderRow.created_at === "string" && orderRow.created_at.trim()
+      ? new Date(orderRow.created_at).toISOString()
+      : null;
+
   return {
     total: orderRow.total,
+    createdAt,
     items: itemRows.map((row) => ({
       name: String(row.product_name ?? "").trim() || "Позиция",
       unitPrice: Number(row.unit_price) || 0,

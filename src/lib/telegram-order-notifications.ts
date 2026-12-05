@@ -137,16 +137,51 @@ async function processOneJob(
   const venueName = await loadBusinessName(admin, job.business_id);
   const payment = await loadLatestPayment(admin, job.order_id, job.business_id);
   const items = await loadOrderItems(admin, job.order_id);
-  const text = formatOrderMessage(order, items, recipient.label, payment, venueName);
-  const replyMarkup = buildOrderInlineKeyboard(order.id, {
-    orderStatus: order.status,
-    paymentMethod: payment?.method ?? null,
-    paymentStatus: payment?.status ?? null,
-  });
+  const eventType = job.event_type.trim().toLowerCase();
+
+  // Late create after guest cancel: never send "новый заказ".
+  if (eventType === "order_created" && order.status.trim().toLowerCase() === "cancelled") {
+    const ok = await markSent(admin, job);
+    return ok ? "sent" : "stale";
+  }
+
+  const text =
+    eventType === "order_cancelled_by_guest"
+      ? formatCancelOrderMessage(order, items, venueName)
+      : formatOrderMessage(order, items, recipient.label, payment, venueName);
+
+  const replyMarkup =
+    eventType === "order_cancelled_by_guest"
+      ? null
+      : buildOrderInlineKeyboard(order.id, {
+          orderStatus: order.status,
+          paymentMethod: payment?.method ?? null,
+          paymentStatus: payment?.status ?? null,
+        });
 
   // Heartbeat lease right before HTTP send. If stale, do not send.
   const alive = await touchClaim(admin, job);
   if (!alive) return "stale";
+
+  // Shrink TOCTOU for order_created: re-check order status + claim ownership
+  // immediately before Telegram HTTP (guest_cancel may have run after the first load).
+  if (eventType === "order_created") {
+    const latest = await loadOrder(admin, job.order_id, job.business_id);
+    const claimOwned = await isOutboxClaimOwned(admin, job);
+    const gate = decideOrderCreatedPreSend({
+      orderStatus: latest?.status,
+      claimOwned,
+    });
+    if (gate === "skip_stale_claim") return "stale";
+    if (gate === "skip_cancelled") {
+      // Terminal: mark sent if claim still valid; if already superseded → stale (stays failed).
+      const ok = await markSent(admin, job);
+      return ok ? "sent" : "stale";
+    }
+    // Claim may have been cleared between status read and now — refuse send.
+    const stillAlive = await touchClaim(admin, job);
+    if (!stillAlive) return "stale";
+  }
 
   const sent = await sendTelegramMessage(
     chatId,
@@ -162,6 +197,33 @@ async function processOneJob(
   const errorCode = typeof sent.code === "number" ? ` code=${sent.code}` : "";
   const errorLabel = `${sent.status}${errorCode}`;
   return markFailed(admin, job, errorLabel, retryable);
+}
+
+/** Pure pre-send gate for order_created (exported for isolation checks). */
+export type OrderCreatedPreSendDecision = "send" | "skip_cancelled" | "skip_stale_claim";
+
+export function decideOrderCreatedPreSend(input: {
+  orderStatus: string | null | undefined;
+  claimOwned: boolean;
+}): OrderCreatedPreSendDecision {
+  if (!input.claimOwned) return "skip_stale_claim";
+  if (String(input.orderStatus ?? "").trim().toLowerCase() === "cancelled") {
+    return "skip_cancelled";
+  }
+  return "send";
+}
+
+async function isOutboxClaimOwned(admin: SupabaseClient, job: ClaimedJob): Promise<boolean> {
+  const { data, error } = await admin
+    .from("telegram_order_notification_outbox")
+    .select("status, claim_token")
+    .eq("id", job.job_id)
+    .maybeSingle();
+
+  if (error || !data) return false;
+  const status = typeof data.status === "string" ? data.status.trim().toLowerCase() : "";
+  const token = typeof data.claim_token === "string" ? data.claim_token : "";
+  return status === "processing" && token === job.claim_token;
 }
 
 async function markSent(admin: SupabaseClient, job: ClaimedJob) {
@@ -346,6 +408,29 @@ export function formatOrderMessage(
     lines.push(`Комментарий: ${clip(comment, 400)}`);
   }
 
+  return clip(lines.join("\n"), TELEGRAM_TEXT_MAX);
+}
+
+/** Guest-cancel notification — no inline buttons (caller must not attach keyboard). */
+export function formatCancelOrderMessage(
+  order: OrderRow,
+  items: OrderItemRow[],
+  venueName: string,
+) {
+  const code = shortOrderCode(order.id);
+  const lines: string[] = [];
+  const venue = clip(venueName.trim() || "Заведение", 80);
+  lines.push(`🏪 Заведение: ${venue}`);
+  lines.push(`❌ Заказ №${code} отменён клиентом`);
+  lines.push("");
+  lines.push(`Сумма: ${formatRub(order.total)}`);
+  lines.push("Состав заказа:");
+  for (const item of items.slice(0, 30)) {
+    lines.push(
+      `• ${clip(item.product_name, 80)} × ${item.quantity} — ${formatRub(item.unit_price * item.quantity)}`,
+    );
+  }
+  if (items.length > 30) lines.push(`… и ещё ${items.length - 30} поз.`);
   return clip(lines.join("\n"), TELEGRAM_TEXT_MAX);
 }
 

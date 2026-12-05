@@ -74,5 +74,7 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     channel: order.channel,
     notificationChannels: order.notificationChannels,
     items: order.items,
+    createdAt: order.createdAt,
+    cancelAvailableUntil: order.cancelAvailableUntil,
   });
 }

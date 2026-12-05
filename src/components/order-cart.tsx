@@ -35,6 +35,10 @@ import {
   saveGuestOrderSession,
   type GuestOrderStatus,
 } from "@/lib/guest-order-session";
+import {
+  computeCancelAvailableUntil,
+  guestCancelRemainingMs,
+} from "@/lib/guest-cancel-window";
 
 const STATUS_POLL_MS = 4000;
 
@@ -59,6 +63,10 @@ type PlacedOrderInfo = {
   /** @deprecated один канал; используйте contactChannels. */
   contactChannel: OrderChannel | null;
   contactChannels: OrderChannel[];
+  /** ISO from server; hint after reload until status poll. */
+  createdAt: string | null;
+  /** ISO server deadline (created_at + 30s). Authoritative for UI timer. */
+  cancelAvailableUntil: string | null;
 };
 
 export function OrderCart({
@@ -108,10 +116,15 @@ export function OrderCart({
   );
   const [barHidden, setBarHidden] = useState(false);
   const [copyNotice, setCopyNotice] = useState("");
+  const [cancelPending, setCancelPending] = useState(false);
+  const [cancelNotice, setCancelNotice] = useState("");
+  /** Tick for cancel countdown display (server deadline is source of truth). */
+  const [cancelClockMs, setCancelClockMs] = useState(0);
   /** True once guest engages checkout (form ticket / focus) — defers transfer fetch. */
   const [checkoutActive, setCheckoutActive] = useState(false);
   const idempotencyKeyRef = useRef<string | null>(null);
   const statusInFlightRef = useRef(false);
+  const cancelInFlightRef = useRef(false);
   const placedRef = useRef<PlacedOrderInfo | null>(null);
   const formOpenedAtRef = useRef<number | null>(null);
   const formOpenedSigRef = useRef("");
@@ -158,6 +171,24 @@ export function OrderCart({
       : null;
 
   const statusTerminal = placed?.status === "done" || placed?.status === "cancelled";
+  // cancelClockMs stays 0 until mount effect — avoid prerender Date.now() and false "open" window.
+  const cancelRemainingMs =
+    cancelClockMs > 0
+      ? guestCancelRemainingMs(placed?.cancelAvailableUntil, cancelClockMs)
+      : 0;
+  const showGuestCancel =
+    Boolean(placed) &&
+    placed?.status === "new" &&
+    placed?.paymentStatus !== "paid" &&
+    cancelRemainingMs > 0 &&
+    !statusTerminal;
+
+  useEffect(() => {
+    if (!placed || statusTerminal || placed.status !== "new") return;
+    setCancelClockMs(Date.now());
+    const id = window.setInterval(() => setCancelClockMs(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [placed?.orderId, placed?.status, statusTerminal]);
 
   useEffect(() => {
     if (!placed || statusTerminal) return;
@@ -189,6 +220,8 @@ export function OrderCart({
               paymentMethod?: string | null;
               paymentStatus?: string | null;
               transfer?: PublicTransferDetails | null;
+              createdAt?: string | null;
+              cancelAvailableUntil?: string | null;
             }
           | null;
         if (cancelled) return;
@@ -205,6 +238,17 @@ export function OrderCart({
           typeof payload.paymentStatus === "string" ? payload.paymentStatus : undefined;
         const nextTransfer =
           payload.transfer && typeof payload.transfer === "object" ? payload.transfer : undefined;
+        const nextCreatedAt =
+          typeof payload.createdAt === "string" && Number.isFinite(Date.parse(payload.createdAt))
+            ? new Date(payload.createdAt).toISOString()
+            : undefined;
+        const nextCancelUntil =
+          typeof payload.cancelAvailableUntil === "string" &&
+          Number.isFinite(Date.parse(payload.cancelAvailableUntil))
+            ? new Date(payload.cancelAvailableUntil).toISOString()
+            : nextCreatedAt
+              ? computeCancelAvailableUntil(nextCreatedAt)
+              : undefined;
         setPlaced((prev) =>
           prev
             ? {
@@ -213,6 +257,8 @@ export function OrderCart({
                 ...(nextPaymentMethod !== undefined ? { paymentMethod: nextPaymentMethod } : {}),
                 ...(nextPaymentStatus !== undefined ? { paymentStatus: nextPaymentStatus } : {}),
                 ...(nextTransfer !== undefined ? { transfer: nextTransfer } : {}),
+                ...(nextCreatedAt !== undefined ? { createdAt: nextCreatedAt } : {}),
+                ...(nextCancelUntil !== undefined ? { cancelAvailableUntil: nextCancelUntil } : {}),
               }
             : prev,
         );
@@ -448,6 +494,8 @@ export function OrderCart({
             orderPhone?: string;
             channel?: OrderChannel;
             items?: { name: string; unitPrice: number; quantity: number }[];
+            createdAt?: string | null;
+            cancelAvailableUntil?: string | null;
           }
         | null;
 
@@ -514,6 +562,15 @@ export function OrderCart({
       const placedPaymentMethod: GuestPaymentMethod | "" =
         paymentMethod && paymentMethods.includes(paymentMethod) ? paymentMethod : "";
       const contactChannels = ownerContactChannels;
+      const createdAt =
+        typeof payload.createdAt === "string" && Number.isFinite(Date.parse(payload.createdAt))
+          ? new Date(payload.createdAt).toISOString()
+          : null;
+      const cancelAvailableUntil =
+        typeof payload.cancelAvailableUntil === "string" &&
+        Number.isFinite(Date.parse(payload.cancelAvailableUntil))
+          ? new Date(payload.cancelAvailableUntil).toISOString()
+          : computeCancelAvailableUntil(createdAt);
       saveGuestOrderSession({
         slug,
         orderId,
@@ -522,6 +579,7 @@ export function OrderCart({
         paymentMethod: placedPaymentMethod,
         contactChannel: contactChannels[0] ?? "",
         contactChannels,
+        ...(createdAt ? { createdAt } : {}),
       });
 
       // Мессенджер не открываем автоматически — клиент остаётся на странице меню.
@@ -542,13 +600,113 @@ export function OrderCart({
             : null,
         contactChannel: contactChannels[0] ?? null,
         contactChannels,
+        createdAt,
+        cancelAvailableUntil,
       });
       setCopyNotice("");
+      setCancelNotice("");
+      setCancelPending(false);
+      cancelInFlightRef.current = false;
+      setCancelClockMs(Date.now());
       onClear();
     } catch {
       setError("Нет связи с сервером. Проверьте интернет и нажмите ещё раз — заказ не продублируется.");
     } finally {
       setPending(false);
+    }
+  };
+
+  const cancelPlacedOrder = async () => {
+    const current = placedRef.current;
+    if (!current || cancelInFlightRef.current || cancelPending) return;
+    if (current.status !== "new") return;
+    if (current.paymentStatus === "paid") return;
+    if (guestCancelRemainingMs(current.cancelAvailableUntil) <= 0) return;
+
+    cancelInFlightRef.current = true;
+    setCancelPending(true);
+    setCancelNotice("");
+
+    try {
+      const response = await fetch(
+        `/api/m/${encodeURIComponent(slug)}/orders/${encodeURIComponent(current.orderId)}/cancel`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ idempotencyKey: current.idempotencyKey }),
+          cache: "no-store",
+        },
+      );
+      const payload = (await response.json().catch(() => null)) as
+        | {
+            ok?: boolean;
+            message?: string;
+            status?: string;
+            createdAt?: string | null;
+            cancelAvailableUntil?: string | null;
+          }
+        | null;
+
+      if (response.ok && payload?.ok === true) {
+        const nextStatus = normalizeGuestOrderStatus(payload.status ?? "cancelled") ?? "cancelled";
+        const nextCreatedAt =
+          typeof payload.createdAt === "string" && Number.isFinite(Date.parse(payload.createdAt))
+            ? new Date(payload.createdAt).toISOString()
+            : current.createdAt;
+        const nextUntil =
+          typeof payload.cancelAvailableUntil === "string" &&
+          Number.isFinite(Date.parse(payload.cancelAvailableUntil))
+            ? new Date(payload.cancelAvailableUntil).toISOString()
+            : current.cancelAvailableUntil;
+        setPlaced((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: nextStatus,
+                createdAt: nextCreatedAt,
+                cancelAvailableUntil: nextUntil,
+                paymentStatus:
+                  prev.paymentStatus && prev.paymentStatus !== "paid" ? "cancelled" : prev.paymentStatus,
+              }
+            : prev,
+        );
+        setCancelNotice("");
+        return;
+      }
+
+      const serverStatus =
+        typeof payload?.status === "string" ? normalizeGuestOrderStatus(payload.status) : null;
+      if (serverStatus) {
+        setPlaced((prev) => (prev ? { ...prev, status: serverStatus } : prev));
+      }
+      const nextCreatedAt =
+        typeof payload?.createdAt === "string" && Number.isFinite(Date.parse(payload.createdAt))
+          ? new Date(payload.createdAt).toISOString()
+          : undefined;
+      const nextUntil =
+        typeof payload?.cancelAvailableUntil === "string" &&
+        Number.isFinite(Date.parse(payload.cancelAvailableUntil))
+          ? new Date(payload.cancelAvailableUntil).toISOString()
+          : nextCreatedAt
+            ? computeCancelAvailableUntil(nextCreatedAt)
+            : undefined;
+      if (nextCreatedAt !== undefined || nextUntil !== undefined) {
+        setPlaced((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(nextCreatedAt !== undefined ? { createdAt: nextCreatedAt } : {}),
+                ...(nextUntil !== undefined ? { cancelAvailableUntil: nextUntil } : {}),
+              }
+            : prev,
+        );
+      }
+      setCancelNotice(payload?.message?.trim() || "Не удалось отменить заказ.");
+    } catch {
+      setCancelNotice("Нет связи с сервером. Попробуйте ещё раз.");
+    } finally {
+      cancelInFlightRef.current = false;
+      setCancelPending(false);
     }
   };
 
@@ -703,6 +861,31 @@ export function OrderCart({
           <div className="mt-5 rounded-2xl border border-line bg-background p-4">
             <p className="text-sm text-accent">Заказ № {placed.orderCode}</p>
             <GuestOrderStatusVisual status={placed.status} />
+            {placed.status === "cancelled" ? (
+              <p className="mt-3 text-sm font-medium text-foreground" role="status">
+                Заказ отменён
+              </p>
+            ) : null}
+            {showGuestCancel ? (
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+                <button
+                  type="button"
+                  disabled={cancelPending}
+                  onClick={() => void cancelPlacedOrder()}
+                  className="h-11 rounded-full border border-line px-4 text-sm font-medium text-foreground disabled:opacity-60"
+                >
+                  {cancelPending ? "Отменяем…" : "Отменить заказ"}
+                </button>
+                <p className="text-sm text-muted" aria-live="polite">
+                  Осталось {Math.max(1, Math.ceil(cancelRemainingMs / 1000))} с
+                </p>
+              </div>
+            ) : null}
+            {cancelNotice ? (
+              <p className="menu-danger mt-3 text-sm" role="status">
+                {cancelNotice}
+              </p>
+            ) : null}
             <GuestPaymentStatusBlock
               paymentMethod={placed.paymentMethod}
               paymentStatus={placed.paymentStatus}
@@ -764,6 +947,9 @@ export function OrderCart({
                   formOpenedAtRef.current = null;
                   formOpenedSigRef.current = "";
                   setPlaced(null);
+                  setCancelNotice("");
+                  setCancelPending(false);
+                  cancelInFlightRef.current = false;
                   setComment("");
                   setWebsite("");
                   setError("");
@@ -845,6 +1031,7 @@ function placedFromSession(
       : stored.contactChannel === "telegram" || stored.contactChannel === "max"
         ? [stored.contactChannel]
         : resolveOwnerCashierContactChannels(venue.channels, venue.orderEnabled !== false);
+  const createdAt = stored.createdAt ?? null;
   return {
     orderId: stored.orderId,
     idempotencyKey: stored.idempotencyKey,
@@ -858,6 +1045,9 @@ function placedFromSession(
     transfer: null,
     contactChannel: contactChannels[0] ?? null,
     contactChannels,
+    createdAt,
+    // Hint only until status poll returns authoritative cancelAvailableUntil.
+    cancelAvailableUntil: computeCancelAvailableUntil(createdAt),
   };
 }
 

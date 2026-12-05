@@ -1,17 +1,43 @@
 "use client";
 
-import { useLayoutEffect, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { AdminPanel } from "@/components/admin-panel";
+import { refreshSuperadminInbox } from "@/components/superadmin-inbox-bell";
 import { SuperadminMessagesPanel } from "@/components/superadmin-messages-panel";
 import { SuperadminSubscriptionPanel } from "@/components/superadmin-subscription-panel";
 import { businessKindChoices, type BusinessKind } from "@/lib/business-kind";
+import {
+  isActivationInboxStatus,
+  SUPERADMIN_INBOX_FOCUS_EVENT,
+  type SuperadminInboxFocusDetail,
+} from "@/lib/superadmin-inbox";
+import { isSubscriptionPeriodActive } from "@/lib/subscription-lifecycle";
 import { getSupabase } from "@/lib/supabase";
 
 const BUSINESS_MENU_WIDTH_PX = 224; // w-56
 const BUSINESS_MENU_VIEWPORT_PAD = 8;
 const BUSINESS_MENU_GAP_PX = 4;
+
+type SectionId = "overview" | "venues" | "archive" | "requests" | "messages" | "create";
+
+const SECTIONS: { id: SectionId; label: string }[] = [
+  { id: "overview", label: "Обзор" },
+  { id: "venues", label: "Заведения" },
+  { id: "archive", label: "Архив" },
+  { id: "requests", label: "Заявки" },
+  { id: "messages", label: "Сообщения" },
+  { id: "create", label: "Создать" },
+];
 
 type BusinessSubscriptionSummary = {
   planCode: string | null;
@@ -26,11 +52,14 @@ type Business = {
   name: string;
   slug: string;
   status: string;
+  address?: string;
   hasOwner: boolean;
   isBlocked: boolean;
   isArchived: boolean;
   subscription?: BusinessSubscriptionSummary | null;
 };
+
+const CONNECTED_STRIP_PREVIEW = 4;
 
 type ActivationRequest = {
   id: string;
@@ -49,6 +78,19 @@ type ActivationRequest = {
   createdAt: string;
 };
 
+type ConnectionLead = {
+  id: string;
+  contactPhone: string;
+  offerCode: string;
+  offerTitle: string;
+  amountRub: number;
+  sourceLabel: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  processedAt: string | null;
+};
+
 const statusLabel: Record<string, string> = {
   draft: "Черновик",
   demo: "Демо",
@@ -63,17 +105,14 @@ const activationStatusLabel: Record<string, string> = {
   cancelled: "Отменена",
 };
 
-const preferredContactLabel: Record<string, string> = {
-  phone: "Звонок",
-  telegram: "Telegram",
-  whatsapp: "WhatsApp",
-  max: "MAX",
-};
-
 export function SuperadminHome() {
   const [businesses, setBusinesses] = useState<Business[] | null>(null);
   const [activationRequests, setActivationRequests] = useState<ActivationRequest[] | null>(null);
   const [activationError, setActivationError] = useState("");
+  const [connectionLeads, setConnectionLeads] = useState<ConnectionLead[] | null>(null);
+  const [connectionError, setConnectionError] = useState("");
+  const [processingLeadId, setProcessingLeadId] = useState<string | null>(null);
+  const [connectionNotice, setConnectionNotice] = useState("");
   const [loadError, setLoadError] = useState("");
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -88,24 +127,104 @@ export function SuperadminHome() {
   const [activatingId, setActivatingId] = useState<string | null>(null);
   const [activateError, setActivateError] = useState("");
   const [activateNotice, setActivateNotice] = useState("");
+  const [section, setSection] = useState<SectionId>("overview");
+  const [venueQuery, setVenueQuery] = useState("");
+  const [archiveQuery, setArchiveQuery] = useState("");
+  const [requestQuery, setRequestQuery] = useState("");
+  const [highlightTargetId, setHighlightTargetId] = useState<string | null>(null);
+  const focusTargetRef = useRef<string | null>(null);
+  const connectionLeadsRef = useRef(connectionLeads);
+  const activationRequestsRef = useRef(activationRequests);
+  const highlightClearRef = useRef<number | null>(null);
+  const loadConnectionLeadsRef = useRef<() => Promise<void>>(async () => undefined);
+  const loadActivationRequestsRef = useRef<() => Promise<void>>(async () => undefined);
+  const scrollToInboxTargetRef = useRef<(elementId: string) => void>(() => undefined);
 
-  const loadActivationRequests = async () => {
+  const loadActivationRequests = useCallback(async () => {
     setActivationError("");
-    setActivationRequests(null);
+    // Soft refresh: keep previous rows visible until the new payload arrives.
     const result = await authorized("/api/superadmin/activation-requests");
     if (!result.ok) {
       setActivationError(result.message);
-      setActivationRequests(null);
       return;
     }
     const rows = Array.isArray(result.payload.requests) ? result.payload.requests : null;
     if (!rows || rows.some((row) => !isActivationRequest(row))) {
       setActivationError("Не удалось загрузить заявки на активацию");
-      setActivationRequests(null);
       return;
     }
     setActivationError("");
     setActivationRequests(rows);
+  }, []);
+
+  const loadConnectionLeads = useCallback(async () => {
+    setConnectionError("");
+    // Soft refresh: keep previous rows visible until the new payload arrives.
+    const result = await authorized("/api/superadmin/connection-leads");
+    if (!result.ok) {
+      setConnectionError(result.message);
+      return;
+    }
+    const rows = Array.isArray(result.payload.leads) ? result.payload.leads : null;
+    if (!rows || rows.some((row) => !isConnectionLead(row))) {
+      setConnectionError("Не удалось загрузить заявки на подключение");
+      return;
+    }
+    setConnectionError("");
+    setConnectionLeads(rows);
+  }, []);
+
+  useEffect(() => {
+    connectionLeadsRef.current = connectionLeads;
+    activationRequestsRef.current = activationRequests;
+  }, [connectionLeads, activationRequests]);
+
+  useEffect(() => {
+    loadConnectionLeadsRef.current = loadConnectionLeads;
+    loadActivationRequestsRef.current = loadActivationRequests;
+  }, [loadConnectionLeads, loadActivationRequests]);
+
+  useEffect(() => {
+    scrollToInboxTargetRef.current = (elementId: string) => {
+      let attempts = 0;
+      const maxAttempts = 45;
+      const tick = () => {
+        const el = document.getElementById(elementId);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          setHighlightTargetId(elementId);
+          if (highlightClearRef.current !== null) {
+            window.clearTimeout(highlightClearRef.current);
+          }
+          highlightClearRef.current = window.setTimeout(() => {
+            setHighlightTargetId((current) => (current === elementId ? null : current));
+            highlightClearRef.current = null;
+          }, 2200);
+          return;
+        }
+        attempts += 1;
+        if (attempts < maxAttempts) {
+          window.requestAnimationFrame(tick);
+        }
+      };
+      window.requestAnimationFrame(tick);
+    };
+  }, []);
+
+  const markLeadProcessed = async (lead: ConnectionLead) => {
+    setConnectionNotice("");
+    setProcessingLeadId(lead.id);
+    const result = await authorized(`/api/superadmin/connection-leads/${lead.id}/process`, {
+      method: "POST",
+    });
+    setProcessingLeadId(null);
+    if (!result.ok) {
+      setConnectionError(result.message);
+      return;
+    }
+    setConnectionNotice("Заявка отмечена как обработанная");
+    await loadConnectionLeads();
+    refreshSuperadminInbox();
   };
 
   const load = async () => {
@@ -123,7 +242,7 @@ export function SuperadminHome() {
     }
     setLoadError("");
     setBusinesses(rows);
-    await loadActivationRequests();
+    await Promise.all([loadActivationRequests(), loadConnectionLeads()]);
   };
 
   useEffect(() => {
@@ -157,6 +276,22 @@ export function SuperadminHome() {
       }
       setActivationError("");
       setActivationRequests(activationRows);
+
+      const connections = await authorized("/api/superadmin/connection-leads");
+      if (!active) return;
+      if (!connections.ok) {
+        setConnectionError(connections.message);
+        setConnectionLeads(null);
+        return;
+      }
+      const connectionRows = Array.isArray(connections.payload.leads) ? connections.payload.leads : null;
+      if (!connectionRows || connectionRows.some((row) => !isConnectionLead(row))) {
+        setConnectionError("Не удалось загрузить заявки на подключение");
+        setConnectionLeads(null);
+        return;
+      }
+      setConnectionError("");
+      setConnectionLeads(connectionRows);
     })();
     return () => {
       active = false;
@@ -184,26 +319,15 @@ export function SuperadminHome() {
     await load();
   };
 
-  const changeArchive = async (id: string, archived: boolean) => {
-    setActionError("");
-    setAction({ id, kind: "archive" });
-    const result = await authorized(`/api/superadmin/businesses/${id}/archive`, {
-      method: "POST",
-      body: JSON.stringify({ archived }),
-    });
-    setAction(null);
-    if (!result.ok) {
-      setActionError(result.message);
-      return;
-    }
-    await load();
-  };
-
   const removeForever = async (business: Business) => {
     if ((slugConfirm[business.id] ?? "") !== business.slug) {
       setActionError("Адрес страницы не совпадает");
       return;
     }
+    const confirmed = window.confirm(
+      `Удалить заведение «${business.name}» навсегда?\n\nБудут удалены меню, фотографии и связанные данные. Это действие нельзя отменить.`,
+    );
+    if (!confirmed) return;
     setActionError("");
     setAction({ id: business.id, kind: "delete" });
     const result = await authorized(`/api/superadmin/businesses/${business.id}/permanent`, {
@@ -301,19 +425,115 @@ export function SuperadminHome() {
         : `Оплата подтверждена, заведение активировано · /${slugValue}${businessId ? ` · id ${businessId}` : ""}`,
     );
     await load();
+    refreshSuperadminInbox();
+  };
+
+  useEffect(() => {
+    const onFocus = (event: Event) => {
+      const detail = (event as CustomEvent<SuperadminInboxFocusDetail>).detail;
+      if (!detail?.kind || !detail.targetId) return;
+      setOpenedId(null);
+      setSection("requests");
+      setRequestQuery("");
+
+      const elementId =
+        detail.kind === "connection_lead"
+          ? `connection-lead-${detail.targetId}`
+          : `activation-request-${detail.targetId}`;
+      focusTargetRef.current = elementId;
+
+      if (detail.kind === "connection_lead") {
+        const alreadyLoaded = Boolean(
+          connectionLeadsRef.current?.some(
+            (lead) => lead.id === detail.targetId && lead.status === "new",
+          ),
+        );
+        if (alreadyLoaded) {
+          scrollToInboxTargetRef.current(elementId);
+        } else {
+          void loadConnectionLeadsRef.current().then(() => scrollToInboxTargetRef.current(elementId));
+        }
+        return;
+      }
+
+      const alreadyLoaded = Boolean(
+        activationRequestsRef.current?.some(
+          (request) =>
+            request.id === detail.targetId && isActivationInboxStatus(request.status),
+        ),
+      );
+      if (alreadyLoaded) {
+        scrollToInboxTargetRef.current(elementId);
+      } else {
+        void loadActivationRequestsRef.current().then(() => scrollToInboxTargetRef.current(elementId));
+      }
+    };
+    window.addEventListener(SUPERADMIN_INBOX_FOCUS_EVENT, onFocus);
+    return () => {
+      window.removeEventListener(SUPERADMIN_INBOX_FOCUS_EVENT, onFocus);
+      if (highlightClearRef.current !== null) {
+        window.clearTimeout(highlightClearRef.current);
+      }
+    };
+  }, []);
+
+  const openConnectionLeads = connectionLeads?.filter((lead) => lead.status === "new") ?? null;
+  const openActivationRequests =
+    activationRequests?.filter((request) => isActivationInboxStatus(request.status)) ?? null;
+
+  const activeBusinesses = businesses?.filter((business) => !business.isArchived) ?? [];
+  const archivedBusinesses = businesses?.filter((business) => business.isArchived) ?? [];
+  const coveredBusinesses = activeBusinesses.filter((business) =>
+    isSubscriptionPeriodActive(business.subscription),
+  );
+  const requestNeedle = requestQuery.trim().toLowerCase();
+  const filteredConnectionLeads =
+    openConnectionLeads?.filter((lead) => {
+      if (!requestNeedle) return true;
+      return (
+        lead.offerTitle.toLowerCase().includes(requestNeedle) ||
+        lead.contactPhone.toLowerCase().includes(requestNeedle) ||
+        lead.sourceLabel.toLowerCase().includes(requestNeedle)
+      );
+    }) ?? null;
+  const filteredActivationRequests =
+    openActivationRequests?.filter((request) => {
+      if (!requestNeedle) return true;
+      return (
+        request.venueName.toLowerCase().includes(requestNeedle) ||
+        request.contactPhone.toLowerCase().includes(requestNeedle) ||
+        request.desiredSlug.toLowerCase().includes(requestNeedle)
+      );
+    }) ?? null;
+
+  const filterBusinesses = (rows: Business[], query: string) => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return rows;
+    return rows.filter(
+      (business) =>
+        business.name.toLowerCase().includes(needle) ||
+        business.slug.toLowerCase().includes(needle) ||
+        (statusLabel[business.status] ?? business.status).toLowerCase().includes(needle),
+    );
   };
 
   if (openedId) {
     return (
-      <div>
-        <div className="mx-auto flex w-full max-w-6xl px-5 pt-5 sm:px-8">
-          <button
-            type="button"
-            onClick={() => setOpenedId(null)}
-            className="panel-btn panel-btn-ghost"
-          >
-            К списку
-          </button>
+      <div className="min-w-0">
+        <div
+          className="sticky z-30 border-b border-line bg-background/95 backdrop-blur-md"
+          style={{ top: "var(--sa-header-h, 3.5rem)" }}
+        >
+          <div className="mx-auto flex h-12 w-full max-w-7xl items-center gap-3 px-3 sm:px-6 lg:px-8">
+            <button
+              type="button"
+              onClick={() => setOpenedId(null)}
+              className="panel-btn panel-btn-ghost h-9 px-3 text-sm"
+            >
+              ← К панели
+            </button>
+            <p className="truncate text-sm text-muted">Редактор заведения</p>
+          </div>
         </div>
         <AdminPanel businessId={openedId} access="superadmin" />
       </div>
@@ -321,98 +541,333 @@ export function SuperadminHome() {
   }
 
   return (
-    <div className="panel-shell mx-auto grid w-full max-w-6xl gap-6 overflow-x-hidden px-4 py-6 sm:px-8 sm:py-10">
-      <div>
-        <h1 className="panel-h1">Заведения</h1>
+    <div className="mx-auto w-full max-w-7xl min-w-0 px-3 pb-10 pt-3 sm:px-6 lg:px-8">
+      <ConnectedVenuesStrip businesses={businesses} loading={businesses === null && !loadError} />
+
+      <div className="mt-3 flex justify-center sm:mt-4">
+        <button
+          type="button"
+          onClick={() => {
+            setSection("create");
+            window.setTimeout(() => {
+              document.getElementById("superadmin-create")?.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+              });
+            }, 0);
+          }}
+          className="panel-btn panel-btn-primary h-11 w-full max-w-sm px-5 text-sm font-semibold sm:w-auto"
+        >
+          + Создать заведение
+        </button>
       </div>
 
-      <CollapsiblePanelCard title="Заявки на активацию">
-        <p className="panel-muted max-w-xl">
-          Заявки из персональной демоверсии. После ручной проверки оплаты нажмите «Подтвердить оплату и
-          активировать» — демо перенесётся в кабинет клиента без повторного заполнения.
+      <nav
+        aria-label="Разделы админ-панели"
+        className="sticky z-30 mt-4 border-b border-line bg-background/95 backdrop-blur-md"
+        style={{ top: "var(--sa-header-h, 3.5rem)" }}
+      >
+        <div className="flex gap-1.5 overflow-x-auto overscroll-x-contain py-2.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {SECTIONS.map((item) => {
+            const active = section === item.id;
+            const badge =
+              item.id === "requests"
+                ? (openConnectionLeads?.length ?? 0) + (openActivationRequests?.length ?? 0)
+                : item.id === "archive"
+                  ? archivedBusinesses.length
+                  : item.id === "venues"
+                    ? activeBusinesses.length
+                    : 0;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSection(item.id)}
+                className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors ${
+                  active
+                    ? "bg-foreground text-background"
+                    : "border border-line bg-card text-muted hover:text-foreground"
+                }`}
+              >
+                {item.label}
+                {badge > 0 ? (
+                  <span
+                    className={`rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
+                      active ? "bg-background/20 text-background" : "bg-background text-muted"
+                    }`}
+                  >
+                    {badge}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <div className="pt-4">
+      {actionError ? (
+        <p className="mb-3 text-sm text-accent" role="alert">
+          {actionError}
         </p>
-        {activationError ? (
-          <div className="rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3">
-            <p className="text-sm text-foreground" role="alert">
-              {activationError}
+      ) : null}
+      {loadError ? (
+        <p className="mb-3 text-sm text-accent" role="alert">
+          {loadError}
+        </p>
+      ) : null}
+
+      {section === "overview" ? (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <OverviewCard
+            label="Активные заведения"
+            value={String(activeBusinesses.length)}
+            hint="Действующие площадки в списке"
+            onClick={() => setSection("venues")}
+          />
+          <OverviewCard
+            label="С активной подпиской"
+            value={String(coveredBusinesses.length)}
+            hint="Оплата или пробный период действует"
+            onClick={() => setSection("venues")}
+          />
+          <OverviewCard
+            label="Архив"
+            value={String(archivedBusinesses.length)}
+            hint="Без действующей подписки"
+            onClick={() => setSection("archive")}
+          />
+          <OverviewCard
+            label="Новые заявки"
+            value={String(
+              (openConnectionLeads?.length ?? 0) + (openActivationRequests?.length ?? 0),
+            )}
+            hint="Главная страница и активации демо"
+            onClick={() => setSection("requests")}
+          />
+          <p className="text-xs leading-5 text-muted sm:col-span-2 xl:col-span-4">
+            Уведомления — через колокольчик в шапке. Открытие списка не отмечает их обработанными.
+          </p>
+        </div>
+      ) : null}
+
+      {section === "venues" ? (
+        <div className="grid gap-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-muted">
+              {filterBusinesses(activeBusinesses, venueQuery).length} из {activeBusinesses.length}
             </p>
-            <button
-              type="button"
-              onClick={() => void loadActivationRequests()}
-              className="panel-btn panel-btn-ghost mt-3"
-            >
-              Повторить загрузку
-            </button>
+            <input
+              value={venueQuery}
+              onChange={(event) => setVenueQuery(event.target.value)}
+              placeholder="Поиск: название или адрес…"
+              className={`${fieldClass} w-full min-w-0 sm:max-w-sm`}
+            />
           </div>
-        ) : null}
-        {activateError ? (
-          <p className="text-sm text-accent" role="alert">
-            {activateError}
-          </p>
-        ) : null}
-        {activateNotice ? (
-          <p className="text-sm text-muted" role="status">
-            {activateNotice}
-          </p>
-        ) : null}
-        {!activationError && activationRequests === null ? (
-          <div className="h-24 animate-pulse rounded-2xl bg-background" />
-        ) : null}
-        {!activationError && activationRequests && activationRequests.length === 0 ? (
-          <p className="text-sm text-muted">Пока нет заявок.</p>
-        ) : null}
-        {!activationError && activationRequests && activationRequests.length > 0 ? (
-          <div className="grid gap-3">
-            {activationRequests.map((request) => {
-              const canActivate =
-                request.status === "pending" ||
-                request.status === "failed" ||
-                request.status === "processing";
-              return (
-                <article key={request.id} className="panel-nested">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <p className="text-[15px] font-semibold text-foreground">
-                        {request.venueName || "Без названия"}
-                      </p>
-                      <p className="mt-1 text-sm text-muted">
-                        {request.planAmountRub.toLocaleString("ru-RU")} ₽ · {request.planDurationMonths} мес. ·{" "}
-                        {request.desiredSlug}
-                      </p>
+          {businesses === null ? (
+            <div className="h-32 animate-pulse rounded-2xl bg-card" />
+          ) : (
+            <BusinessSection
+              title="Действующие"
+              compact
+              businesses={filterBusinesses(activeBusinesses, venueQuery)}
+              action={action}
+              onOpen={setOpenedId}
+              onStatus={(business, status) => void changeStatus(business, status)}
+              onAssignOwner={assignOwner}
+              onUnlinkOwner={unlinkOwner}
+              onSubscriptionChanged={() => void load()}
+            />
+          )}
+        </div>
+      ) : null}
+
+      {section === "archive" ? (
+        <div className="grid gap-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm leading-5 text-muted">
+              Без действующей подписки. Удаление только вручную и необратимо.
+            </p>
+            <input
+              value={archiveQuery}
+              onChange={(event) => setArchiveQuery(event.target.value)}
+              placeholder="Поиск в архиве…"
+              className={`${fieldClass} w-full min-w-0 shrink-0 sm:max-w-sm`}
+            />
+          </div>
+          {businesses === null ? (
+            <div className="h-32 animate-pulse rounded-2xl bg-card" />
+          ) : (
+            <BusinessSection
+              title="Архив"
+              compact
+              businesses={filterBusinesses(archivedBusinesses, archiveQuery)}
+              action={action}
+              slugConfirm={slugConfirm}
+              onSlugConfirm={(id, value) => setSlugConfirm((current) => ({ ...current, [id]: value }))}
+              onOpen={setOpenedId}
+              onRemove={(business) => void removeForever(business)}
+              onAssignOwner={assignOwner}
+              onUnlinkOwner={unlinkOwner}
+              onSubscriptionChanged={() => void load()}
+            />
+          )}
+        </div>
+      ) : null}
+
+      {section === "requests" ? (
+        <div className="grid gap-4">
+          <input
+            value={requestQuery}
+            onChange={(event) => setRequestQuery(event.target.value)}
+            placeholder="Поиск: телефон, название…"
+            className={`${fieldClass} w-full min-w-0 sm:max-w-sm sm:justify-self-end`}
+          />
+
+          <section className="panel-card mt-0 p-4 sm:p-5">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold text-foreground">С главной страницы</h3>
+              <button
+                type="button"
+                className="shrink-0 text-xs text-muted underline"
+                onClick={() => void loadConnectionLeads()}
+              >
+                Обновить
+              </button>
+            </div>
+            {connectionError ? (
+              <p className="text-sm text-accent" role="alert">
+                {connectionError}
+              </p>
+            ) : null}
+            {connectionNotice ? (
+              <p className="mb-2 text-sm text-muted" role="status">
+                {connectionNotice}
+              </p>
+            ) : null}
+            {connectionLeads === null && !connectionError ? (
+              <div className="h-20 animate-pulse rounded-xl bg-background" />
+            ) : null}
+            {filteredConnectionLeads && filteredConnectionLeads.length === 0 ? (
+              <p className="text-sm text-muted">Новых заявок с главной нет.</p>
+            ) : null}
+            {filteredConnectionLeads && filteredConnectionLeads.length > 0 ? (
+              <div className="grid gap-3">
+                {filteredConnectionLeads.map((lead) => (
+                  <article
+                    id={`connection-lead-${lead.id}`}
+                    key={lead.id}
+                    className={`rounded-xl border border-line bg-background/60 p-3.5 transition-[box-shadow] duration-300 sm:p-4 ${
+                      highlightTargetId === `connection-lead-${lead.id}` ? "ring-2 ring-accent/70" : ""
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words text-sm font-semibold text-foreground">{lead.offerTitle}</p>
+                        <p className="mt-1 text-xs leading-5 text-muted">
+                          {lead.amountRub.toLocaleString("ru-RU")} ₽ · {lead.sourceLabel}
+                        </p>
+                        <p className="mt-2 break-all text-sm text-foreground">
+                          <a href={`tel:${lead.contactPhone}`} className="text-accent">
+                            {lead.contactPhone}
+                          </a>
+                        </p>
+                        <p className="mt-1 text-xs text-muted">
+                          {new Date(lead.createdAt).toLocaleString("ru-RU")}
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded-full border border-line px-2.5 py-1 text-[11px] text-muted">
+                        Новая
+                      </span>
                     </div>
-                    <p className="rounded-full border border-line px-3 py-1 text-xs text-muted">
-                      {activationStatusLabel[request.status] ?? request.status}
-                    </p>
-                  </div>
-                  <div className="mt-3 grid gap-1 text-sm text-foreground">
-                    <p>
-                      Телефон:{" "}
-                      <a href={`tel:${request.contactPhone}`} className="text-accent">
-                        {request.contactPhone}
-                      </a>
-                    </p>
-                    <p className="text-muted">
-                      Связь:{" "}
-                      {request.preferredContact
-                        ? preferredContactLabel[request.preferredContact] ?? request.preferredContact
-                        : "не указан"}
-                      {" · "}
-                      {new Date(request.createdAt).toLocaleString("ru-RU")}
-                      {request.mediaStatus ? ` · фото: ${request.mediaStatus}` : null}
-                    </p>
-                    {request.businessId ? (
-                      <p className="text-muted">Заведение: {request.businessId}</p>
-                    ) : null}
-                    {request.errorMessage ? (
-                      <p className="text-accent">Ошибка: {request.errorMessage}</p>
-                    ) : null}
-                  </div>
-                  {canActivate ? (
+                    <button
+                      type="button"
+                      disabled={processingLeadId !== null}
+                      onClick={() => void markLeadProcessed(lead)}
+                      className="panel-btn panel-btn-primary mt-3 h-10 w-full sm:w-auto"
+                    >
+                      {processingLeadId === lead.id ? "Сохраняем…" : "Отметить обработанной"}
+                    </button>
+                  </article>
+                ))}
+              </div>
+            ) : null}
+          </section>
+
+          <section className="panel-card mt-0 p-4 sm:p-5">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold text-foreground">Активация демо</h3>
+              <button
+                type="button"
+                className="shrink-0 text-xs text-muted underline"
+                onClick={() => void loadActivationRequests()}
+              >
+                Обновить
+              </button>
+            </div>
+            {activationError ? (
+              <p className="text-sm text-accent" role="alert">
+                {activationError}
+              </p>
+            ) : null}
+            {activateError ? (
+              <p className="text-sm text-accent" role="alert">
+                {activateError}
+              </p>
+            ) : null}
+            {activateNotice ? (
+              <p className="mb-2 text-sm text-muted" role="status">
+                {activateNotice}
+              </p>
+            ) : null}
+            {activationRequests === null && !activationError ? (
+              <div className="h-20 animate-pulse rounded-xl bg-background" />
+            ) : null}
+            {filteredActivationRequests && filteredActivationRequests.length === 0 ? (
+              <p className="text-sm text-muted">Нет заявок, требующих внимания.</p>
+            ) : null}
+            {filteredActivationRequests && filteredActivationRequests.length > 0 ? (
+              <div className="grid gap-3">
+                {filteredActivationRequests.map((request) => (
+                  <article
+                    id={`activation-request-${request.id}`}
+                    key={request.id}
+                    className={`rounded-xl border border-line bg-background/60 p-3.5 transition-[box-shadow] duration-300 sm:p-4 ${
+                      highlightTargetId === `activation-request-${request.id}`
+                        ? "ring-2 ring-accent/70"
+                        : ""
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words text-sm font-semibold text-foreground">
+                          {request.venueName || "Без названия"}
+                        </p>
+                        <p className="mt-1 break-all text-xs leading-5 text-muted">
+                          {request.planAmountRub.toLocaleString("ru-RU")} ₽ · {request.planDurationMonths}{" "}
+                          мес. · /{request.desiredSlug}
+                        </p>
+                        <p className="mt-2 break-all text-sm text-foreground">
+                          <a href={`tel:${request.contactPhone}`} className="text-accent">
+                            {request.contactPhone}
+                          </a>
+                        </p>
+                        <p className="mt-1 text-xs text-muted">
+                          {new Date(request.createdAt).toLocaleString("ru-RU")}
+                        </p>
+                        {request.errorMessage ? (
+                          <p className="mt-2 break-words text-xs text-accent">{request.errorMessage}</p>
+                        ) : null}
+                      </div>
+                      <span className="shrink-0 rounded-full border border-line px-2.5 py-1 text-[11px] text-muted">
+                        {activationStatusLabel[request.status] ?? request.status}
+                      </span>
+                    </div>
                     <button
                       type="button"
                       disabled={activatingId !== null}
                       onClick={() => void confirmAndActivate(request)}
-                      className="panel-btn panel-btn-primary mt-4"
+                      className="panel-btn panel-btn-primary mt-3 h-10 w-full sm:w-auto"
                     >
                       {activatingId === request.id
                         ? "Активируем…"
@@ -420,153 +875,210 @@ export function SuperadminHome() {
                           ? "Повторить активацию"
                           : "Подтвердить оплату и активировать"}
                     </button>
-                  ) : null}
-                  {request.status === "activated" && request.desiredSlug ? (
-                    <p className="mt-3 text-sm text-muted">
-                      Активировано ·{" "}
-                      <a href={`/${request.desiredSlug}`} className="text-accent">
-                        /{request.desiredSlug}
-                      </a>
-                    </p>
-                  ) : null}
-                </article>
-              );
-            })}
-          </div>
-        ) : null}
-      </CollapsiblePanelCard>
-
-      <CollapsiblePanelCard title="Создать заведение">
-        <p className="panel-muted max-w-xl">
-          Создаётся черновик без владельца. Публичная страница при этом не открывается.
-        </p>
-        <form onSubmit={createDraft} className="grid gap-4 sm:grid-cols-2">
-          <label className="grid gap-2 text-sm">
-            <span className="text-muted">Название</span>
-            <input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              maxLength={120}
-              className={fieldClass}
-            />
-          </label>
-          <label className="grid gap-2 text-sm">
-            <span className="text-muted">Адрес страницы</span>
-            <input
-              value={slug}
-              onChange={(event) => setSlug(event.target.value)}
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="nazvanie-zavedeniya"
-              className={fieldClass}
-            />
-          </label>
-          <label className="grid gap-2 text-sm sm:col-span-2">
-            <span className="text-muted">Тип сайта</span>
-            <select
-              value={siteKind}
-              onChange={(event) => setSiteKind(event.target.value as BusinessKind)}
-              className={fieldClass}
-            >
-              {businessKindChoices.map((choice) => (
-                <option key={choice.id} value={choice.id}>
-                  {choice.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="sm:col-span-2">
-            {formError ? (
-              <p className="mb-3 text-sm text-accent" role="alert">
-                {formError}
-              </p>
+                  </article>
+                ))}
+              </div>
             ) : null}
-            {notice ? <p className="mb-3 text-sm text-muted">{notice}</p> : null}
-            <button
-              type="submit"
-              disabled={pending}
-              className="panel-btn panel-btn-primary"
-            >
-              {pending ? "Создаём…" : "Создать заведение"}
-            </button>
-          </div>
-        </form>
-      </CollapsiblePanelCard>
-
-      {businesses === null && !loadError ? (
-        <div className="h-40 animate-pulse rounded-2xl bg-card" />
-      ) : null}
-      {loadError ? (
-        <section className="panel-card mt-0">
-          <p className="text-sm text-accent" role="alert">
-            {loadError}
-          </p>
-        </section>
-      ) : null}
-      {businesses ? (
-        <div className="grid gap-8">
-          <SuperadminMessagesPanel
-            businesses={businesses
-              .filter((business) => !business.isArchived)
-              .map((business) => ({ id: business.id, name: business.name, slug: business.slug }))}
-            authorized={authorized}
-          />
-          {actionError ? (
-            <p className="text-sm text-accent" role="alert">
-              {actionError}
-            </p>
-          ) : null}
-          <BusinessSection
-            title="Черновики"
-            businesses={businesses.filter((business) => business.status === "draft" && !business.isArchived)}
-            action={action}
-            onOpen={setOpenedId}
-            onArchive={(id) => void changeArchive(id, true)}
-            onStatus={(business, status) => void changeStatus(business, status)}
-            onAssignOwner={assignOwner}
-            onUnlinkOwner={unlinkOwner}
-            onSubscriptionChanged={() => void load()}
-          />
-          <BusinessSection
-            title="Демо"
-            businesses={businesses.filter((business) => business.status === "demo" && !business.isArchived)}
-            action={action}
-            onOpen={setOpenedId}
-            onArchive={(id) => void changeArchive(id, true)}
-            onStatus={(business, status) => void changeStatus(business, status)}
-            onAssignOwner={assignOwner}
-            onUnlinkOwner={unlinkOwner}
-            onSubscriptionChanged={() => void load()}
-          />
-          <BusinessSection
-            title="Рабочие"
-            businesses={businesses.filter((business) => business.status === "active" && !business.isArchived)}
-            action={action}
-            onOpen={setOpenedId}
-            onArchive={(id) => void changeArchive(id, true)}
-            onStatus={(business, status) => void changeStatus(business, status)}
-            onAssignOwner={assignOwner}
-            onUnlinkOwner={unlinkOwner}
-            onSubscriptionChanged={() => void load()}
-          />
-          <BusinessSection
-            title="Архив"
-            businesses={businesses.filter((business) => business.isArchived)}
-            action={action}
-            slugConfirm={slugConfirm}
-            onSlugConfirm={(id, value) => setSlugConfirm((current) => ({ ...current, [id]: value }))}
-            onOpen={setOpenedId}
-            onRestore={(id) => void changeArchive(id, false)}
-            onRemove={(business) => void removeForever(business)}
-            onAssignOwner={assignOwner}
-            onUnlinkOwner={unlinkOwner}
-            onSubscriptionChanged={() => void load()}
-          />
+          </section>
         </div>
       ) : null}
+
+      {section === "messages" ? (
+        businesses ? (
+          <SuperadminMessagesPanel
+            embedded
+            businesses={activeBusinesses.map((business) => ({
+              id: business.id,
+              name: business.name,
+              slug: business.slug,
+            }))}
+            authorized={authorized}
+          />
+        ) : (
+          <div className="h-32 animate-pulse rounded-2xl bg-card" />
+        )
+      ) : null}
+
+      {section === "create" ? (
+        <section id="superadmin-create" className="panel-card mt-0 scroll-mt-28 p-4 sm:p-5">
+          <p className="text-sm leading-5 text-muted">
+            Создаётся черновик без владельца. Публичная страница при этом не открывается.
+          </p>
+          <form onSubmit={createDraft} className="mt-4 grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1.5 text-sm">
+              <span className="text-muted">Название</span>
+              <input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={120}
+                className={`${fieldClass} w-full min-w-0`}
+              />
+            </label>
+            <label className="grid gap-1.5 text-sm">
+              <span className="text-muted">Адрес страницы</span>
+              <input
+                value={slug}
+                onChange={(event) => setSlug(event.target.value)}
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="nazvanie-zavedeniya"
+                className={`${fieldClass} w-full min-w-0`}
+              />
+            </label>
+            <label className="grid gap-1.5 text-sm sm:col-span-2">
+              <span className="text-muted">Тип сайта</span>
+              <select
+                value={siteKind}
+                onChange={(event) => setSiteKind(event.target.value as BusinessKind)}
+                className={`${fieldClass} w-full min-w-0`}
+              >
+                {businessKindChoices.map((choice) => (
+                  <option key={choice.id} value={choice.id}>
+                    {choice.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="sm:col-span-2">
+              {formError ? (
+                <p className="mb-2 text-sm text-accent" role="alert">
+                  {formError}
+                </p>
+              ) : null}
+              {notice ? <p className="mb-2 text-sm text-muted">{notice}</p> : null}
+              <button
+                type="submit"
+                disabled={pending}
+                className="panel-btn panel-btn-primary w-full sm:w-auto"
+              >
+                {pending ? "Создаём…" : "Создать заведение"}
+              </button>
+            </div>
+          </form>
+        </section>
+      ) : null}
+      </div>
     </div>
   );
 }
+
+function ConnectedVenuesStrip({
+  businesses,
+  loading,
+}: {
+  businesses: Business[] | null;
+  loading: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (loading) {
+    return <div className="h-24 animate-pulse rounded-2xl border border-line bg-card" />;
+  }
+
+  const rows = businesses ?? [];
+  const visible = expanded ? rows : rows.slice(0, CONNECTED_STRIP_PREVIEW);
+  const hiddenCount = Math.max(0, rows.length - CONNECTED_STRIP_PREVIEW);
+
+  return (
+    <section className="rounded-2xl border border-line bg-card p-3.5 sm:p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-sm font-semibold text-foreground">Подключённые заведения</h2>
+        <p className="text-xs tabular-nums text-muted">Всего: {rows.length}</p>
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="mt-2 text-sm text-muted">Пока нет подключённых заведений.</p>
+      ) : (
+        <ul className="mt-3 grid gap-2">
+          {visible.map((business) => {
+            const location = business.address?.trim() || "";
+            const badge = connectedVenueBadge(business);
+            return (
+              <li
+                key={business.id}
+                className="grid gap-1 rounded-xl border border-line bg-background/60 px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-foreground">{business.name}</p>
+                  {location ? (
+                    <p className="mt-0.5 break-words text-xs leading-5 text-muted">{location}</p>
+                  ) : (
+                    <p className="mt-0.5 truncate text-xs text-muted">/{business.slug}</p>
+                  )}
+                </div>
+                <span
+                  className={`w-fit shrink-0 rounded-full border px-2.5 py-1 text-[11px] ${
+                    badge.tone === "accent"
+                      ? "border-accent/40 bg-accent/10 text-accent"
+                      : "border-line text-muted"
+                  }`}
+                >
+                  {badge.label}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {hiddenCount > 0 ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          className="mt-3 inline-flex min-h-9 items-center gap-1 text-sm text-accent"
+        >
+          {expanded ? "Свернуть список" : `Показать все (${rows.length})`}
+          <ChevronDown className={`size-4 transition-transform ${expanded ? "rotate-180" : ""}`} />
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+function connectedVenueBadge(business: Business): { label: string; tone: "muted" | "accent" } {
+  if (business.isArchived) {
+    return { label: "Архив", tone: "muted" };
+  }
+  if (isSubscriptionPeriodActive(business.subscription)) {
+    const days = business.subscription?.daysRemaining;
+    const base = business.subscription?.statusLabel?.trim() || "Активна";
+    // Only labels backed by subscription row fields — no invented «пробный»/«оплачено».
+    return {
+      label: typeof days === "number" ? `${base} · ${days} дн.` : base,
+      tone: "accent",
+    };
+  }
+  if (business.subscription?.statusLabel) {
+    return { label: business.subscription.statusLabel, tone: "muted" };
+  }
+  return { label: "Без подписки", tone: "muted" };
+}
+
+function OverviewCard({
+  label,
+  value,
+  hint,
+  onClick,
+}: {
+  label: string;
+  value: string;
+  hint: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="panel-card mt-0 grid gap-1.5 p-4 text-left transition-colors hover:border-accent/40 sm:p-5"
+    >
+      <p className="text-[11px] font-medium tracking-wide text-muted uppercase">{label}</p>
+      <p className="text-2xl font-extrabold tracking-tight tabular-nums text-foreground">{value}</p>
+      <p className="text-xs leading-5 text-muted">{hint}</p>
+    </button>
+  );
+}
+
+type BusinessSheetKind = "subscription" | "owner" | "delete";
 
 async function authorized(path: string, init?: RequestInit) {
   let token = "";
@@ -604,17 +1116,22 @@ async function authorized(path: string, init?: RequestInit) {
     businesses?: unknown;
     business?: unknown;
     requests?: unknown;
+    leads?: unknown;
     businessId?: unknown;
     slug?: unknown;
     subscriptionId?: unknown;
     alreadyActivated?: unknown;
     requestId?: unknown;
+    alreadyProcessed?: unknown;
   } | null;
   const activating =
     init?.method === "POST" && path.includes("/activation-requests/") && path.endsWith("/activate");
   if (!response.ok || !payload || (activating && payload.ok !== true)) {
     const creating = init?.method === "POST" && path === "/api/superadmin/businesses";
     const loadingActivation = path === "/api/superadmin/activation-requests";
+    const loadingConnections = path === "/api/superadmin/connection-leads";
+    const processingLead =
+      init?.method === "POST" && path.includes("/connection-leads/") && path.endsWith("/process");
     return {
       ok: false as const,
       message:
@@ -623,18 +1140,26 @@ async function authorized(path: string, init?: RequestInit) {
           ? "Не удалось создать заведение"
           : activating
             ? "Не удалось активировать заявку"
-            : loadingActivation
-              ? failureMessage(payload?.status, "activation")
-              : failureMessage(payload?.status, "businesses")),
+            : processingLead
+              ? "Не удалось отметить заявку"
+              : loadingActivation
+                ? failureMessage(payload?.status, "activation")
+                : loadingConnections
+                  ? failureMessage(payload?.status, "connections")
+                  : failureMessage(payload?.status, "businesses")),
     };
   }
   return { ok: true as const, payload };
 }
 
-function failureMessage(status: string | undefined, kind: "businesses" | "activation" = "businesses") {
+function failureMessage(
+  status: string | undefined,
+  kind: "businesses" | "activation" | "connections" = "businesses",
+) {
   if (status === "anonymous") return "Сессия не подтверждена. Войдите снова.";
   if (status === "forbidden") return "Доступ запрещён";
   if (kind === "activation") return "Не удалось загрузить заявки на активацию";
+  if (kind === "connections") return "Не удалось загрузить заявки на подключение";
   return "Не удалось загрузить заведения";
 }
 
@@ -675,6 +1200,23 @@ function isBusiness(value: unknown): value is Business {
     typeof row.hasOwner === "boolean" &&
     typeof row.isBlocked === "boolean" &&
     typeof row.isArchived === "boolean"
+  );
+}
+
+function isConnectionLead(value: unknown): value is ConnectionLead {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Partial<ConnectionLead>;
+  return (
+    typeof row.id === "string" &&
+    typeof row.contactPhone === "string" &&
+    typeof row.offerCode === "string" &&
+    typeof row.offerTitle === "string" &&
+    typeof row.amountRub === "number" &&
+    typeof row.sourceLabel === "string" &&
+    typeof row.status === "string" &&
+    typeof row.createdAt === "string" &&
+    typeof row.updatedAt === "string" &&
+    (row.processedAt === null || typeof row.processedAt === "string")
   );
 }
 
@@ -734,6 +1276,7 @@ function CollapsiblePanelCard({
 
 function BusinessSection({
   title,
+  compact = false,
   businesses,
   action,
   slugConfirm,
@@ -748,6 +1291,7 @@ function BusinessSection({
   onSubscriptionChanged,
 }: {
   title: string;
+  compact?: boolean;
   businesses: Business[];
   action: { id: string; kind: "archive" | "delete" | "owner" | "status" } | null;
   slugConfirm?: Record<string, string>;
@@ -761,36 +1305,46 @@ function BusinessSection({
   onUnlinkOwner?: (id: string) => Promise<string | null>;
   onSubscriptionChanged?: () => void;
 }) {
+  const list =
+    businesses.length === 0 ? (
+      <p className="rounded-2xl border border-line bg-card px-4 py-6 text-sm text-muted">Пока пусто</p>
+    ) : (
+      <ul className="overflow-hidden rounded-2xl border border-line bg-card">
+        {businesses.map((business) => (
+          <BusinessCard
+            key={business.id}
+            business={business}
+            compact={compact}
+            action={action}
+            typedSlug={slugConfirm?.[business.id] ?? ""}
+            onSlugConfirm={onSlugConfirm}
+            onOpen={onOpen}
+            onArchive={onArchive}
+            onRestore={onRestore}
+            onRemove={onRemove}
+            onStatus={onStatus}
+            onAssignOwner={onAssignOwner}
+            onUnlinkOwner={onUnlinkOwner}
+            onSubscriptionChanged={onSubscriptionChanged}
+          />
+        ))}
+      </ul>
+    );
+
+  if (compact) {
+    return <div className="grid gap-2">{list}</div>;
+  }
+
   return (
     <CollapsiblePanelCard title={title} eyebrow>
-      {businesses.length === 0 ? <p className="text-sm text-muted">Пока пусто</p> : null}
-      {businesses.length > 0 ? (
-        <ul className="overflow-hidden rounded-2xl border border-line bg-background px-0">
-          {businesses.map((business) => (
-            <BusinessCard
-              key={business.id}
-              business={business}
-              action={action}
-              typedSlug={slugConfirm?.[business.id] ?? ""}
-              onSlugConfirm={onSlugConfirm}
-              onOpen={onOpen}
-              onArchive={onArchive}
-              onRestore={onRestore}
-              onRemove={onRemove}
-              onStatus={onStatus}
-              onAssignOwner={onAssignOwner}
-              onUnlinkOwner={onUnlinkOwner}
-              onSubscriptionChanged={onSubscriptionChanged}
-            />
-          ))}
-        </ul>
-      ) : null}
+      {list}
     </CollapsiblePanelCard>
   );
 }
 
 function BusinessCard({
   business,
+  compact = false,
   action,
   typedSlug,
   onSlugConfirm,
@@ -804,6 +1358,7 @@ function BusinessCard({
   onSubscriptionChanged,
 }: {
   business: Business;
+  compact?: boolean;
   action: { id: string; kind: "archive" | "delete" | "owner" | "status" } | null;
   typedSlug: string;
   onSlugConfirm?: (id: string, value: string) => void;
@@ -819,7 +1374,7 @@ function BusinessCard({
   const [note, setNote] = useState("");
   const [noteTone, setNoteTone] = useState<"muted" | "accent">("muted");
   const [menuOpen, setMenuOpen] = useState(false);
-  const [panel, setPanel] = useState<"owner" | "delete" | null>(null);
+  const [sheet, setSheet] = useState<BusinessSheetKind | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const menuPanelRef = useRef<HTMLDivElement>(null);
   const busy = action?.id === business.id;
@@ -885,11 +1440,15 @@ function BusinessCard({
 
       const top = openUpward
         ? Math.max(BUSINESS_MENU_VIEWPORT_PAD, rect.top - BUSINESS_MENU_GAP_PX - menuHeight)
-        : rect.bottom + BUSINESS_MENU_GAP_PX;
+        : Math.min(
+            rect.bottom + BUSINESS_MENU_GAP_PX,
+            window.innerHeight - BUSINESS_MENU_VIEWPORT_PAD - Math.min(menuHeight, window.innerHeight * 0.7),
+          );
 
       menuEl.style.top = `${top}px`;
       menuEl.style.left = `${left}px`;
       menuEl.style.width = `${width}px`;
+      menuEl.style.maxHeight = `${Math.min(menuHeight + 40, window.innerHeight - BUSINESS_MENU_VIEWPORT_PAD * 2)}px`;
       menuEl.style.visibility = "visible";
     };
 
@@ -935,7 +1494,7 @@ function BusinessCard({
             ref={menuPanelRef}
             role="menu"
             aria-label={`Действия: ${business.name}`}
-            className="fixed z-[200] max-w-[calc(100vw-1rem)] rounded-2xl border border-line bg-card p-1 shadow-[0_16px_40px_rgba(0,0,0,0.45)]"
+            className="fixed z-[60] max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-card p-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.45)]"
             style={{
               top: 0,
               left: 0,
@@ -949,6 +1508,7 @@ function BusinessCard({
             ) : null}
             <MenuItem onClick={() => run(openSite)}>Открыть сайт</MenuItem>
             <MenuItem onClick={() => run(() => void copyLink())}>Копировать ссылку</MenuItem>
+            <MenuItem onClick={() => run(() => setSheet("subscription"))}>Подписка и срок</MenuItem>
             {onStatus && statusTarget ? (
               <MenuItem disabled={busy} onClick={() => run(() => onStatus(business, statusTarget.status))}>
                 {savingStatus ? "Сохраняем…" : statusTarget.label}
@@ -965,7 +1525,7 @@ function BusinessCard({
               </MenuItem>
             ) : null}
             {!business.hasOwner && onAssignOwner ? (
-              <MenuItem onClick={() => run(() => setPanel("owner"))}>Назначить владельца</MenuItem>
+              <MenuItem onClick={() => run(() => setSheet("owner"))}>Назначить владельца</MenuItem>
             ) : null}
             {business.hasOwner && onUnlinkOwner ? (
               <MenuItem
@@ -983,7 +1543,7 @@ function BusinessCard({
                         return;
                       }
                       showNote("Владелец отвязан", "muted");
-                      setPanel("owner");
+                      setSheet("owner");
                     })();
                   })
                 }
@@ -992,7 +1552,7 @@ function BusinessCard({
               </MenuItem>
             ) : null}
             {onRemove && onSlugConfirm ? (
-              <MenuItem onClick={() => run(() => setPanel("delete"))}>Удалить навсегда</MenuItem>
+              <MenuItem onClick={() => run(() => setSheet("delete"))}>Удалить навсегда</MenuItem>
             ) : null}
           </div>,
           document.body,
@@ -1001,21 +1561,36 @@ function BusinessCard({
 
   return (
     <li className="border-b border-line last:border-b-0">
-      <div className="flex items-center gap-3 py-3 pl-3">
-        <div className="min-w-0 flex-1">
-          <h3 className="panel-section-title truncate">{business.name}</h3>
-          <p className="panel-muted truncate text-sm">
-            /{business.slug}
-            {" · "}
-            {statusLabel[business.status] ?? business.status}
-            {business.isBlocked ? " · заблокировано" : ""}
-            {business.hasOwner ? "" : " · без владельца"}
-            {business.subscription
-              ? ` · ${business.subscription.statusLabel} · ${business.subscription.daysRemaining} дн.`
-              : " · без подписки"}
-          </p>
-        </div>
-        <div className="shrink-0">
+      <div className={`flex items-start gap-2 px-3 ${compact ? "py-3" : "py-3.5"} sm:px-4`}>
+        <button
+          type="button"
+          onClick={() => onOpen(business.id)}
+          className="min-w-0 flex-1 rounded-lg p-1 text-left hover:bg-background/60"
+        >
+          <h3 className="truncate text-sm font-semibold text-foreground sm:text-[15px]">{business.name}</h3>
+          <p className="mt-0.5 truncate text-xs text-muted">/{business.slug}</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <span className="rounded-full border border-line px-2 py-0.5 text-[11px] text-muted">
+              {statusLabel[business.status] ?? business.status}
+            </span>
+            {business.isBlocked ? (
+              <span className="rounded-full border border-accent/40 bg-accent/10 px-2 py-0.5 text-[11px] text-accent">
+                Заблокировано
+              </span>
+            ) : null}
+            {!business.hasOwner ? (
+              <span className="rounded-full border border-line px-2 py-0.5 text-[11px] text-muted">
+                Без владельца
+              </span>
+            ) : null}
+            <span className="rounded-full border border-line px-2 py-0.5 text-[11px] text-muted">
+              {business.subscription
+                ? `${business.subscription.statusLabel} · ${business.subscription.daysRemaining} дн.`
+                : "Без подписки"}
+            </span>
+          </div>
+        </button>
+        <div className="shrink-0 pt-0.5">
           <button
             ref={menuButtonRef}
             type="button"
@@ -1023,7 +1598,7 @@ function BusinessCard({
             aria-expanded={menuOpen}
             aria-haspopup="menu"
             onClick={() => setMenuOpen((open) => !open)}
-            className="inline-flex size-10 items-center justify-center rounded-full text-foreground hover:bg-card"
+            className="inline-flex size-10 items-center justify-center rounded-full text-foreground hover:bg-background"
           >
             <MoreHorizontal className="size-5" aria-hidden="true" />
           </button>
@@ -1031,50 +1606,165 @@ function BusinessCard({
         </div>
       </div>
       {business.isBlocked && !business.isArchived ? (
-        <p className="pb-3 pl-3 text-sm text-accent">Заблокированное заведение нельзя активировать.</p>
+        <p className="px-4 pb-3 text-sm leading-5 text-accent">
+          Заблокированное заведение нельзя активировать.
+        </p>
       ) : null}
       {note ? (
-        <p className={`pb-3 pl-3 text-sm ${noteTone === "accent" ? "text-accent" : "text-muted"}`} role="status">
+        <p
+          className={`px-4 pb-3 text-sm leading-5 ${noteTone === "accent" ? "text-accent" : "text-muted"}`}
+          role="status"
+        >
           {note}
         </p>
       ) : null}
-      {panel === "owner" && !business.hasOwner && onAssignOwner ? (
-        <OwnerAssignForm
-          busy={busy && action?.kind === "owner"}
-          onCancel={() => setPanel(null)}
-          onSubmit={(email, password) => onAssignOwner(business.id, email, password)}
+      {sheet ? (
+        <BusinessDetailSheet
+          business={business}
+          kind={sheet}
+          busy={busy}
+          deleting={deleting}
+          typedSlug={typedSlug}
+          onSlugConfirm={onSlugConfirm}
+          onClose={() => setSheet(null)}
+          onRemove={onRemove}
+          onAssignOwner={onAssignOwner}
+          onSubscriptionChanged={onSubscriptionChanged}
         />
       ) : null}
-      {panel === "delete" && onRemove && onSlugConfirm ? (
-        <div className="grid gap-3 pb-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-          <label className="grid gap-2 text-sm">
-            <span className="text-muted">Введите адрес страницы, чтобы удалить навсегда</span>
-            <input
-              value={typedSlug}
-              onChange={(event) => onSlugConfirm(business.id, event.target.value)}
-              autoCapitalize="none"
-              spellCheck={false}
-              className={fieldClass}
-            />
-          </label>
+    </li>
+  );
+}
+
+function BusinessDetailSheet({
+  business,
+  kind,
+  busy,
+  deleting,
+  typedSlug,
+  onSlugConfirm,
+  onClose,
+  onRemove,
+  onAssignOwner,
+  onSubscriptionChanged,
+}: {
+  business: Business;
+  kind: BusinessSheetKind;
+  busy: boolean;
+  deleting: boolean;
+  typedSlug: string;
+  onSlugConfirm?: (id: string, value: string) => void;
+  onClose: () => void;
+  onRemove?: (business: Business) => void;
+  onAssignOwner?: (id: string, email: string, password: string) => Promise<string | null>;
+  onSubscriptionChanged?: () => void;
+}) {
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = previous;
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [onClose]);
+
+  const title =
+    kind === "subscription"
+      ? "Подписка и срок"
+      : kind === "owner"
+        ? "Назначить владельца"
+        : "Удалить заведение";
+
+  return createPortal(
+    <div className="fixed inset-0 z-[65] flex items-end justify-center sm:items-stretch sm:justify-end">
+      <button
+        type="button"
+        aria-label="Закрыть"
+        className="absolute inset-0 bg-black/50"
+        onClick={onClose}
+      />
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="relative z-[1] flex max-h-[min(92dvh,40rem)] w-full flex-col overflow-hidden rounded-t-2xl border border-line bg-card shadow-[0_16px_40px_rgba(0,0,0,0.45)] sm:max-h-none sm:h-full sm:max-w-md sm:rounded-none sm:border-y-0 sm:border-r-0"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-foreground">{title}</p>
+            <p className="mt-1 truncate text-xs text-muted">
+              {business.name} · /{business.slug}
+            </p>
+          </div>
           <button
             type="button"
-            disabled={busy || typedSlug !== business.slug}
-            onClick={() => onRemove(business)}
-            className="h-12 rounded-full border border-line px-5 text-sm text-accent disabled:opacity-60"
+            onClick={onClose}
+            className="panel-btn panel-btn-ghost h-9 shrink-0 px-3 text-sm"
           >
-            {deleting ? "Удаляем…" : "Удалить навсегда"}
+            Закрыть
           </button>
         </div>
-      ) : null}
-      <SuperadminSubscriptionPanel
-        businessId={business.id}
-        businessName={business.name}
-        initial={business.subscription ?? null}
-        authorized={authorized}
-        onChanged={onSubscriptionChanged}
-      />
-    </li>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+          {kind === "subscription" ? (
+            <SuperadminSubscriptionPanel
+              businessId={business.id}
+              businessName={business.name}
+              initial={business.subscription ?? null}
+              authorized={authorized}
+              onChanged={onSubscriptionChanged}
+              forceOpen
+            />
+          ) : null}
+          {kind === "owner" && onAssignOwner ? (
+            <OwnerAssignForm
+              busy={busy}
+              onCancel={onClose}
+              onSubmit={(email, password) => onAssignOwner(business.id, email, password)}
+            />
+          ) : null}
+          {kind === "delete" && onRemove && onSlugConfirm ? (
+            <div className="grid gap-4">
+              <p className="text-sm leading-6 text-foreground">
+                Удаление заведения <span className="font-semibold">«{business.name}»</span> (
+                {`/${business.slug}`}). Действие необратимо.
+              </p>
+              <label className="grid gap-1.5 text-sm">
+                <span className="text-muted">Введите адрес страницы для подтверждения</span>
+                <input
+                  value={typedSlug}
+                  onChange={(event) => onSlugConfirm(business.id, event.target.value)}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  className={`${fieldClass} w-full min-w-0`}
+                />
+              </label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <button
+                  type="button"
+                  disabled={busy || typedSlug !== business.slug}
+                  onClick={() => onRemove(business)}
+                  className="panel-btn panel-btn-danger h-11 w-full sm:w-auto"
+                >
+                  {deleting ? "Удаляем…" : "Удалить навсегда"}
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="panel-btn panel-btn-ghost h-11 w-full sm:w-auto"
+                >
+                  Отмена
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </aside>
+    </div>,
+    document.body,
   );
 }
 
@@ -1139,25 +1829,25 @@ function OwnerAssignForm({
   };
 
   return (
-    <form onSubmit={(event) => void submit(event)} className="grid gap-3 pb-4 sm:grid-cols-2">
-      <label className="grid gap-2 text-sm">
+    <form onSubmit={(event) => void submit(event)} className="grid gap-3 sm:grid-cols-2">
+      <label className="grid gap-1.5 text-sm">
         <span className="text-muted">Email владельца</span>
         <input
           type="email"
           autoComplete="off"
           value={email}
           onChange={(event) => setEmail(event.target.value)}
-          className={fieldClass}
+          className={`${fieldClass} w-full min-w-0`}
         />
       </label>
-      <label className="grid gap-2 text-sm">
+      <label className="grid gap-1.5 text-sm">
         <span className="text-muted">Пароль</span>
         <input
           type="password"
           autoComplete="off"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          className={fieldClass}
+          className={`${fieldClass} w-full min-w-0`}
         />
       </label>
       {error ? (
@@ -1165,19 +1855,15 @@ function OwnerAssignForm({
           {error}
         </p>
       ) : null}
-      <div className="flex flex-wrap gap-3 sm:col-span-2">
-        <button
-          type="submit"
-          disabled={busy}
-          className="panel-btn panel-btn-primary"
-        >
+      <div className="flex flex-col gap-2 sm:col-span-2 sm:flex-row">
+        <button type="submit" disabled={busy} className="panel-btn panel-btn-primary w-full sm:w-auto">
           {busy ? "Назначаем…" : "Назначить владельца"}
         </button>
         <button
           type="button"
           disabled={busy}
           onClick={close}
-          className="h-12 rounded-full border border-line px-5 text-sm text-muted disabled:opacity-60"
+          className="panel-btn panel-btn-ghost h-11 w-full sm:w-auto"
         >
           Отмена
         </button>

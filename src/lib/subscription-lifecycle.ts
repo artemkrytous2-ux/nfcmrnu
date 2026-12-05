@@ -607,6 +607,44 @@ export function subscriptionStatusLabel(status: string, endsAt: string) {
   return "Активна";
 }
 
+/**
+ * Paid period or free trial both live in business_subscriptions.
+ * Active coverage = status active and ends_at still in the future.
+ */
+export function isSubscriptionPeriodActive(
+  coverage: { status: string; daysRemaining: number } | null | undefined,
+): boolean {
+  return Boolean(coverage && coverage.status === "active" && coverage.daysRemaining > 0);
+}
+
+/** Sync businesses.is_archived from subscription coverage (no row delete). */
+export async function syncBusinessArchivedFlag(
+  admin: SupabaseClient,
+  businessId: string,
+  coverageActive: boolean,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (!uuidPattern.test(businessId)) {
+    return { ok: false, message: "Некорректное заведение" };
+  }
+  const { data, error } = await admin
+    .from("businesses")
+    .select("id, is_archived")
+    .eq("id", businessId)
+    .maybeSingle();
+  if (error) return { ok: false, message: "Не удалось проверить архив" };
+  if (!data?.id) return { ok: false, message: "Заведение не найдено" };
+
+  const shouldArchive = !coverageActive;
+  if (data.is_archived === shouldArchive) return { ok: true };
+
+  const { error: updateError } = await admin
+    .from("businesses")
+    .update({ is_archived: shouldArchive })
+    .eq("id", businessId);
+  if (updateError) return { ok: false, message: "Не удалось обновить архив" };
+  return { ok: true };
+}
+
 function normalizeStatus(status: string): "active" | "expired" | "cancelled" {
   if (status === "expired" || status === "cancelled") return status;
   return "active";

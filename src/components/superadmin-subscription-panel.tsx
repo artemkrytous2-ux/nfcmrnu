@@ -40,6 +40,8 @@ type Props = {
     init?: RequestInit,
   ) => Promise<{ ok: true; payload: Record<string, unknown> } | { ok: false; message: string }>;
   onChanged?: () => void;
+  /** When true, render the form immediately without the collapse toggle (drawer host). */
+  forceOpen?: boolean;
 };
 
 const actionLabel: Record<string, string> = {
@@ -59,6 +61,7 @@ export function SuperadminSubscriptionPanel({
   initial,
   authorized,
   onChanged,
+  forceOpen = false,
 }: Props) {
   const [subscription, setSubscription] = useState<SubscriptionSummary | null>(initial ?? null);
   const [events, setEvents] = useState<HistoryEvent[]>([]);
@@ -69,7 +72,7 @@ export function SuperadminSubscriptionPanel({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(forceOpen);
 
   const load = useCallback(async () => {
     const result = await authorized(`/api/superadmin/businesses/${businessId}/subscription`);
@@ -86,7 +89,10 @@ export function SuperadminSubscriptionPanel({
 
   useEffect(() => {
     if (!open) return;
-    void load();
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [open, load]);
 
   const submit = async (event: FormEvent) => {
@@ -146,6 +152,126 @@ export function SuperadminSubscriptionPanel({
     onChanged?.();
   };
 
+  const body = open ? (
+    <div className={forceOpen ? "grid gap-3" : "panel-nested mt-3"}>
+      {!forceOpen ? <p className="text-sm text-muted">{businessName}</p> : null}
+      {subscription ? (
+        <p className={`${forceOpen ? "" : "mt-2"} break-words text-[15px] leading-6`}>
+          {subscription.statusLabel}
+          {" · "}
+          {subscription.planCode ? planLabel[subscription.planCode] ?? subscription.planCode : "без тарифа"}
+          {" · до "}
+          {formatDate(subscription.endsAt)}
+          {" · осталось "}
+          {subscription.daysRemaining} дн.
+        </p>
+      ) : (
+        <p className={`${forceOpen ? "" : "mt-2"} text-sm text-muted`}>Активной подписки нет.</p>
+      )}
+
+      <form onSubmit={(event) => void submit(event)} className="mt-1 grid gap-3">
+        <label className="grid gap-1.5 text-sm">
+          <span className="text-muted">Действие</span>
+          <select
+            value={action}
+            onChange={(event) => setAction(event.target.value as typeof action)}
+            className="panel-field w-full min-w-0"
+          >
+            <option value="assign">Назначить новую</option>
+            <option value="extend">Продлить</option>
+            <option value="set_ends_at">Установить дату окончания</option>
+          </select>
+        </label>
+
+        {action !== "set_ends_at" ? (
+          <label className="grid gap-1.5 text-sm">
+            <span className="text-muted">Тариф</span>
+            <select
+              value={planCode}
+              onChange={(event) => setPlanCode(event.target.value as typeof planCode)}
+              className="panel-field w-full min-w-0"
+            >
+              <option value="month_990">1 месяц · 990 ₽</option>
+              <option value="months6_5490">6 месяцев · 5 490 ₽</option>
+            </select>
+          </label>
+        ) : (
+          <label className="grid gap-1.5 text-sm">
+            <span className="text-muted">Дата окончания</span>
+            <input
+              type="datetime-local"
+              value={endsAt}
+              onChange={(event) => setEndsAt(event.target.value)}
+              className="panel-field w-full min-w-0"
+              required
+            />
+          </label>
+        )}
+
+        <label className="grid gap-1.5 text-sm">
+          <span className="text-muted">Комментарий</span>
+          <input
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            maxLength={500}
+            className="panel-field w-full min-w-0"
+          />
+        </label>
+
+        {error ? (
+          <p className="text-sm text-accent" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {notice ? (
+          <p className="text-sm text-muted" role="status">
+            {notice}
+          </p>
+        ) : null}
+
+        <button
+          type="submit"
+          disabled={pending || (action === "extend" && !subscription?.endsAt)}
+          className="panel-btn panel-btn-primary w-full sm:w-auto"
+        >
+          {pending
+            ? action === "extend"
+              ? "Продлеваем…"
+              : "Сохраняем…"
+            : action === "extend"
+              ? "Продлить"
+              : "Применить"}
+        </button>
+      </form>
+
+      <div className="mt-2">
+        <h4 className="panel-eyebrow">История</h4>
+        {events.length === 0 ? (
+          <p className="mt-2 text-sm text-muted">Пока нет записей.</p>
+        ) : (
+          <ul className="mt-2 grid gap-2">
+            {events.map((event) => (
+              <li key={event.id} className="rounded-xl border border-line px-3 py-2.5 text-sm">
+                <p className="break-words font-medium">
+                  {actionLabel[event.action] ?? event.action}
+                  {event.planCode ? ` · ${planLabel[event.planCode] ?? event.planCode}` : ""}
+                </p>
+                <p className="mt-1 text-muted">
+                  до {formatDate(event.newEndsAt)} · {formatDate(event.createdAt)}
+                </p>
+                {event.notes ? <p className="mt-1 break-words text-muted">{event.notes}</p> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  ) : null;
+
+  if (forceOpen) {
+    return <div>{body}</div>;
+  }
+
   return (
     <div className="pb-4">
       <button
@@ -156,124 +282,7 @@ export function SuperadminSubscriptionPanel({
         {open ? "Скрыть подписку" : "Подписка и срок"}
         {subscription ? ` · ${subscription.statusLabel} · ${subscription.daysRemaining} дн.` : ""}
       </button>
-
-      {open ? (
-        <div className="panel-nested mt-3">
-          <p className="text-sm text-muted">{businessName}</p>
-          {subscription ? (
-            <p className="mt-2 text-[15px] leading-6">
-              {subscription.statusLabel}
-              {" · "}
-              {subscription.planCode ? planLabel[subscription.planCode] ?? subscription.planCode : "без тарифа"}
-              {" · до "}
-              {formatDate(subscription.endsAt)}
-              {" · осталось "}
-              {subscription.daysRemaining} дн.
-            </p>
-          ) : (
-            <p className="mt-2 text-sm text-muted">Активной подписки нет.</p>
-          )}
-
-          <form onSubmit={(event) => void submit(event)} className="mt-4 grid gap-3">
-            <label className="grid gap-2 text-sm">
-              <span className="text-muted">Действие</span>
-              <select
-                value={action}
-                onChange={(event) => setAction(event.target.value as typeof action)}
-                className="panel-field"
-              >
-                <option value="assign">Назначить новую</option>
-                <option value="extend">Продлить</option>
-                <option value="set_ends_at">Установить дату окончания</option>
-              </select>
-            </label>
-
-            {action !== "set_ends_at" ? (
-              <label className="grid gap-2 text-sm">
-                <span className="text-muted">Тариф</span>
-                <select
-                  value={planCode}
-                  onChange={(event) => setPlanCode(event.target.value as typeof planCode)}
-                  className="panel-field"
-                >
-                  <option value="month_990">1 месяц · 990 ₽</option>
-                  <option value="months6_5490">6 месяцев · 5 490 ₽</option>
-                </select>
-              </label>
-            ) : (
-              <label className="grid gap-2 text-sm">
-                <span className="text-muted">Дата окончания</span>
-                <input
-                  type="datetime-local"
-                  value={endsAt}
-                  onChange={(event) => setEndsAt(event.target.value)}
-                  className="panel-field"
-                  required
-                />
-              </label>
-            )}
-
-            <label className="grid gap-2 text-sm">
-              <span className="text-muted">Комментарий</span>
-              <input
-                value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-                maxLength={500}
-                className="panel-field"
-              />
-            </label>
-
-            {error ? (
-              <p className="text-sm text-accent" role="alert">
-                {error}
-              </p>
-            ) : null}
-            {notice ? (
-              <p className="text-sm text-muted" role="status">
-                {notice}
-              </p>
-            ) : null}
-
-            <button
-              type="submit"
-              disabled={
-                pending || (action === "extend" && !subscription?.endsAt)
-              }
-              className="panel-btn panel-btn-primary"
-            >
-              {pending
-                ? action === "extend"
-                  ? "Продлеваем…"
-                  : "Сохраняем…"
-                : action === "extend"
-                  ? "Продлить"
-                  : "Применить"}
-            </button>
-          </form>
-
-          <div className="mt-5">
-            <h4 className="panel-eyebrow">История</h4>
-            {events.length === 0 ? (
-              <p className="mt-2 text-sm text-muted">Пока нет записей.</p>
-            ) : (
-              <ul className="mt-2 grid gap-2">
-                {events.map((event) => (
-                  <li key={event.id} className="rounded-xl border border-line px-3 py-2 text-sm">
-                    <p className="font-medium">
-                      {actionLabel[event.action] ?? event.action}
-                      {event.planCode ? ` · ${planLabel[event.planCode] ?? event.planCode}` : ""}
-                    </p>
-                    <p className="mt-1 text-muted">
-                      до {formatDate(event.newEndsAt)} · {formatDate(event.createdAt)}
-                    </p>
-                    {event.notes ? <p className="mt-1 text-muted">{event.notes}</p> : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      ) : null}
+      {body}
     </div>
   );
 }

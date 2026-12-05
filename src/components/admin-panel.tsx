@@ -719,118 +719,141 @@ function MenuEditor({
           </button>
           {guideOpen ? (
             <div className="grid gap-5 border-t border-line px-4 py-5 text-sm leading-6 text-muted">
-              <ul className="grid gap-3">
-                <li>
-                  <span className="font-medium text-foreground">Каталог</span>
-                  {" — "}
-                  добавление и редактирование блюд, цены, фото и управление ассортиментом.
-                </li>
-                <li>
-                  <span className="font-medium text-foreground">Редакция меню</span>
-                  {" — "}
-                  создание и изменение категорий.
-                </li>
-                <li>
-                  <span className="font-medium text-foreground">Способы оплаты</span>
-                  {" — "}
-                  оплата при получении и переводом, реквизиты перевода; также телефон и мессенджеры
-                  для связи гостя с кассиром. Онлайн-оплата пока недоступна.
-                </li>
-                <li>
-                  <span className="font-medium text-foreground">Сообщения</span>
-                  {" — "}
-                  внутренние уведомления NFCMENU (не SMS и не заказы гостей).
-                </li>
-                <li>
-                  <span className="font-medium text-foreground">Уведомления в Telegram</span>
-                  {" — "}
-                  подключение Telegram, чтобы кассир получал новые заказы.
-                </li>
-                <li>
-                  <span className="font-medium text-foreground">Маркетинг</span>
-                  {" — "}
-                  макеты и QR-коды для заказов и отзывов (2ГИС / Яндекс Карты).
-                </li>
-                <li>
-                  <span className="font-medium text-foreground">Расширенные настройки</span>
-                  {" — "}
-                  название, описание, адрес, телефон, часы работы и кнопка «Позвонить».
-                </li>
-                {saveTheme ? (
-                  <li>
-                    <span className="font-medium text-foreground">Оформление сайта</span>
-                    {" — "}
-                    тема страницы и баннер заведения.
-                  </li>
-                ) : null}
-                <li>
-                  <span className="font-medium text-foreground">Моё приложение</span>
-                  {" — "}
-                  название и иконка для установки сайта как приложения.
-                </li>
-                <li>
-                  <span className="font-medium text-foreground">Посмотреть сайт / Скопировать ссылку</span>
-                  {" — "}
-                  открыть публичную страницу или скопировать ссылку для гостей.
-                </li>
-              </ul>
-
-              <div className="rounded-2xl border border-accent/40 bg-accent/10 p-4">
+              <div>
                 <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">
-                  Маркетинг — один из важнейших этапов
+                  Быстрый старт: 7 шагов до первых заказов
                 </p>
-                <p className="mt-3 text-sm leading-6 text-foreground">
-                  Создать сайт и заполнить меню — только начало. Сами по себе они не гарантируют новых
-                  клиентов: важно регулярно рассказывать о заведении и мотивировать гостей возвращаться.
+                <p className="mt-3">
+                  Заполните название, адрес и график в разделе{" "}
+                  <span className="font-medium text-foreground">«Расширенные настройки»</span>.
                 </p>
-                <div className="mt-4 grid gap-4 text-sm leading-6">
-                  <div>
-                    <p className="font-medium text-foreground">1. QR-код для заказов</p>
-                    <p className="mt-1">
-                      Скачайте макет в разделе «Маркетинг» и размещайте его на входе, на столах, возле
-                      кассы, на упаковке и в соцсетях — так гости быстрее откроют меню и оформят заказ.
-                    </p>
-                  </div>
-                  <div>
-                    <p className="font-medium text-foreground">2. QR-код для отзывов — обязательно</p>
-                    <p className="mt-1">
-                      Разместите QR 2ГИС или Яндекс Карт на видном месте и предлагайте довольным гостям
-                      оставить честный отзыв. Отзывы повышают доверие и привлекательность карточки;
-                      рейтинг и отзывы могут влиять на видимость в поиске и картах (без гарантии роста
-                      позиции). Не покупайте отзывы и не просите только положительные.
-                    </p>
-                  </div>
-                  <div>
-                    <p className="font-medium text-foreground">3. Продвигайте установку приложения</p>
-                    <p className="mt-1">
-                      Мотивируйте гостей установить приложение заведения. Рекомендация: скидка 15% на
-                      первый заказ после установки — как ваша акция, не как готовая функция NFCMENU.
-                      Условия и проверку установки вы организуете сами, если автоматизация ещё не
-                      подключена. Это помогает первым заказам, возвратам клиентов и удобным повторным
-                      покупкам.
-                    </p>
-                  </div>
-                </div>
-                <p className="mt-4 text-sm leading-6 text-foreground">
-                  <span className="font-medium">Главное:</span> не останавливайтесь на создании сайта.
-                  Регулярно используйте QR-коды, собирайте честные отзывы и возвращайте клиентов —
-                  так сайт становится дополнительным каналом заказов.
-                </p>
+                <ol className="mt-3 list-decimal space-y-2 pl-5">
+                  <li>
+                    Создайте разделы меню в{" "}
+                    <span className="font-medium text-foreground">«Редакции меню»</span>.
+                  </li>
+                  <li>
+                    Добавьте блюда, фото и цены в{" "}
+                    <span className="font-medium text-foreground">«Каталоге»</span>.
+                  </li>
+                  <li>
+                    Укажите приём оплаты (при получении или переводом) в{" "}
+                    <span className="font-medium text-foreground">«Способах оплаты»</span>.
+                  </li>
+                  <li>
+                    Привяжите{" "}
+                    <span className="font-medium text-foreground">«Уведомления в Telegram»</span>, чтобы
+                    заказы сразу поступали кассиру или на кухню.
+                  </li>
+                  <li>
+                    Нажмите <span className="font-medium text-foreground">«Посмотреть сайт»</span> и
+                    сделайте тестовый заказ на одну позицию.
+                  </li>
+                  <li>
+                    Скачайте макеты QR-кодов в разделе{" "}
+                    <span className="font-medium text-foreground">«Маркетинг»</span> и распечатайте их
+                    для зала и упаковки.
+                  </li>
+                </ol>
               </div>
 
               <div>
                 <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">
-                  Что сделать перед запуском
+                  Навигация по личному кабинету
                 </p>
-                <ol className="mt-3 list-decimal space-y-2 pl-5">
-                  <li>Заполнить информацию о заведении.</li>
-                  <li>Добавить категории.</li>
-                  <li>Добавить блюда и цены.</li>
-                  <li>Настроить способы оплаты.</li>
-                  <li>Подключить Telegram-уведомления кассиру.</li>
-                  <li>Проверить страницу заведения и оформить тестовый заказ.</li>
-                  <li>Скачать QR для заказов и отзывов и разместить их у себя.</li>
-                </ol>
+                <ul className="mt-3 grid gap-3">
+                  <li>
+                    <span className="font-medium text-foreground">Каталог</span>
+                    {" — "}
+                    добавление блюд, фотографий, цен и быстрый стоп-лист.
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Редакция меню</span>
+                    {" — "}
+                    создание категорий и настройка их порядка.
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Способы оплаты</span>
+                    {" — "}
+                    настройка оплаты при получении и переводом, а также контактов для связи гостя с
+                    кассиром.{" "}
+                    <em>
+                      (Интеграция с онлайн-оплатой по СБП скоро появится в обновлениях.)
+                    </em>
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Уведомления в Telegram</span>
+                    {" — "}
+                    привязка бота, куда мгновенно поступают новые заказы.
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Сообщения</span>
+                    {" — "}
+                    системные уведомления и новости от команды NFCMENU.
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Маркетинг</span>
+                    {" — "}
+                    готовые макеты табличек с QR-кодами для заказов и отзывов на Яндекс Картах и 2ГИС.
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Расширенные настройки</span>
+                    {" — "}
+                    адрес, часы работы, описание и кнопка «Позвонить».
+                  </li>
+                  {saveTheme ? (
+                    <li>
+                      <span className="font-medium text-foreground">Оформление сайта</span>
+                      {" — "}
+                      выбор темы и загрузка обложки (баннера) заведения.
+                    </li>
+                  ) : null}
+                  <li>
+                    <span className="font-medium text-foreground">Моё приложение</span>
+                    {" — "}
+                    настройка названия и иконки, с которой сайт сохраняется на главный экран телефона
+                    гостя.
+                  </li>
+                </ul>
+              </div>
+
+              <div className="rounded-2xl border border-accent/40 bg-accent/10 p-4">
+                <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">
+                  Как получать больше заказов: 3 рабочих совета
+                </p>
+                <p className="mt-3 text-sm leading-6 text-foreground">
+                  Создать сайт — это 50% успеха. Чтобы он каждый день приносил деньги без комиссий
+                  агрегаторов, используйте три простых приёма.
+                </p>
+                <div className="mt-4 grid gap-4 text-sm leading-6">
+                  <div>
+                    <p className="font-medium text-foreground">
+                      1. Разместите QR-код меню на видном месте.
+                    </p>
+                    <p className="mt-1">
+                      Поставьте таблички у кассы и на столиках, приклейте QR-коды на пакеты с
+                      доставкой. Добавьте ссылку на меню в соцсети, Яндекс Карты и 2ГИС.
+                    </p>
+                  </div>
+                  <div>
+                    <p className="font-medium text-foreground">2. Собирайте живые отзывы на картах.</p>
+                    <p className="mt-1">
+                      Поставьте QR-табличку для отзывов на стойку и просите довольных гостей оставить
+                      оценку на Яндекс Картах или 2ГИС. Высокий рейтинг помогает привлекать новых
+                      гостей из поиска.
+                    </p>
+                  </div>
+                  <div>
+                    <p className="font-medium text-foreground">
+                      3. Мотивируйте гостей сохранить ваше приложение.
+                    </p>
+                    <p className="mt-1">Повесьте у кассы объявление:</p>
+                    <p className="mt-2 italic text-foreground">
+                      «Сохрани наше меню на экран телефона и получи скидку 15% (или напиток в подарок)
+                      на заказ».
+                    </p>
+                  </div>
+                </div>
               </div>
             </div>
           ) : null}

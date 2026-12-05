@@ -197,6 +197,21 @@ html:has(.home) {
   color: var(--accent);
 }
 
+/*
+ * Features / benefits grid: monochrome system — no accent ink, borders, or fills.
+ * Card chrome stays .home-card; body copy stays .home-body (--muted).
+ */
+#features .home-h2,
+#features .home-card-title {
+  color: var(--foreground);
+}
+
+.home-icon-muted {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  color: color-mix(in srgb, var(--foreground) 70%, transparent);
+}
+
 .home-step {
   display: inline-flex;
   min-width: 2.25rem;

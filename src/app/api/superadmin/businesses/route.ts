@@ -1,5 +1,10 @@
 import { businessKindForCreate } from "@/lib/business-kind";
-import { daysRemaining, subscriptionStatusLabel } from "@/lib/subscription-lifecycle";
+import {
+  daysRemaining,
+  isSubscriptionPeriodActive,
+  subscriptionStatusLabel,
+  syncBusinessArchivedFlag,
+} from "@/lib/subscription-lifecycle";
 import { isActivationPlanCode } from "@/lib/activation-plans";
 import { requireSuperadmin, superadminDenied } from "@/lib/superadmin-server";
 
@@ -10,6 +15,7 @@ type BusinessRow = {
   name: string;
   slug: string;
   status: string;
+  address: string | null;
   owner_id: string | null;
   is_blocked: boolean;
   is_archived: boolean;
@@ -28,7 +34,7 @@ export async function GET(request: Request) {
 
   const { data, error } = await access.supabase
     .from("businesses")
-    .select("id, name, slug, status, owner_id, is_blocked, is_archived, created_at")
+    .select("id, name, slug, status, address, owner_id, is_blocked, is_archived, created_at")
     .order("created_at", { ascending: false });
 
   if (error || !Array.isArray(data)) {
@@ -53,11 +59,25 @@ export async function GET(request: Request) {
     }
   }
 
+  // Auto-archive when coverage ended; unarchive when paid/trial is active again.
+  // Does not delete businesses — archive is reversible until permanent delete.
+  const rows = data as BusinessRow[];
+  await Promise.all(
+    rows.map(async (row) => {
+      const coverage = subByBusiness.get(row.id) ?? null;
+      const active = isSubscriptionPeriodActive(coverage);
+      const shouldArchive = !active;
+      if (row.is_archived === shouldArchive) return;
+      const synced = await syncBusinessArchivedFlag(access.supabase, row.id, active);
+      if (synced.ok) row.is_archived = shouldArchive;
+    }),
+  );
+
   return Response.json({
     ok: true,
-    businesses: data.map((row) => ({
-      ...toBusiness(row as BusinessRow),
-      subscription: subByBusiness.get(row.id as string) ?? null,
+    businesses: rows.map((row) => ({
+      ...toBusiness(row),
+      subscription: subByBusiness.get(row.id) ?? null,
     })),
   });
 }
@@ -81,7 +101,7 @@ export async function POST(request: Request) {
   const { data, error } = await access.supabase
     .from("businesses")
     .insert({ name, slug, status: "draft", owner_id: null, kind })
-    .select("id, name, slug, status, owner_id, is_blocked, is_archived")
+    .select("id, name, slug, status, address, owner_id, is_blocked, is_archived")
     .maybeSingle();
 
   if (error || !data) {
@@ -114,6 +134,7 @@ function toBusiness(row: BusinessRow) {
     name: row.name,
     slug: row.slug,
     status: row.status,
+    address: typeof row.address === "string" ? row.address.trim() : "",
     hasOwner: row.owner_id !== null,
     isBlocked: row.is_blocked === true,
     isArchived: row.is_archived === true,

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import Link from "next/link";
 import { SuperadminHome } from "@/components/superadmin-home";
+import { SuperadminInboxBell } from "@/components/superadmin-inbox-bell";
 import { authFieldClass, authPrimaryButton } from "@/components/auth-frame";
 import { getSupabase } from "@/lib/supabase";
 
@@ -221,19 +222,30 @@ export function SuperadminGate() {
   }
 
   return (
-    <div>
-      <header className="sticky top-0 z-20 border-b border-line bg-background/90 backdrop-blur-md">
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-5 py-3 sm:px-8">
-          <Link href="/" className="shrink-0 text-[15px] font-extrabold tracking-[0.04em] text-accent uppercase">
-            NFCMENU
-          </Link>
-          <div className="flex min-w-0 items-center gap-2">
-            <p className="panel-muted truncate text-sm">{accountEmail || "Администратор"}</p>
+    <div
+      className="min-w-0"
+      style={{
+        ["--sa-header-h" as string]: "calc(3.5rem + env(safe-area-inset-top, 0px))",
+      }}
+    >
+      <header className="sticky top-0 z-40 border-b border-line bg-background/95 pt-[env(safe-area-inset-top,0px)] backdrop-blur-md">
+        <div className="mx-auto flex h-14 w-full max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6 lg:px-8">
+          <div className="min-w-0">
+            <Link href="/" className="block text-[12px] font-extrabold tracking-[0.04em] text-accent uppercase sm:text-[13px]">
+              NFCMENU
+            </Link>
+            <p className="truncate text-sm font-semibold leading-tight text-foreground">Админ-панель</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {phase === "allowed" ? <SuperadminInboxBell /> : null}
+            <p className="panel-muted hidden max-w-[12rem] truncate text-sm lg:block">
+              {accountEmail || "Администратор"}
+            </p>
             <button
               type="button"
               onClick={signOut}
               disabled={pending}
-              className="panel-btn panel-btn-ghost shrink-0 px-3"
+              className="panel-btn panel-btn-ghost h-9 shrink-0 px-2.5 text-sm sm:px-3"
             >
               Выйти
             </button>

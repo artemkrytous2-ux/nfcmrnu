@@ -21,10 +21,12 @@ export async function GET(request: Request) {
     return Response.json({ ok: false, status: "missing", message: "Заведение не найдено" }, { status: 404 });
   }
 
+  // Active inbox: unread only. Read rows stay in DB (read_at set) for history.
   const { data, error } = await access.supabase
     .from("business_messages")
     .select("id, business_id, title, body, broadcast_id, created_at, read_at")
     .eq("business_id", businessId)
+    .is("read_at", null)
     .order("created_at", { ascending: false })
     .limit(100);
 
@@ -43,7 +45,7 @@ export async function GET(request: Request) {
   return Response.json({
     ok: true,
     businessId,
-    unreadCount: messages.filter((row) => row.unread).length,
+    unreadCount: messages.length,
     messages,
   });
 }

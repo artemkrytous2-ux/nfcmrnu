@@ -2,8 +2,10 @@ import { isActivationPlanCode } from "@/lib/activation-plans";
 import {
   applySubscriptionChange,
   daysRemaining,
+  isSubscriptionPeriodActive,
   loadBusinessSubscriptionSummary,
   subscriptionStatusLabel,
+  syncBusinessArchivedFlag,
   type SubscriptionChangeAction,
 } from "@/lib/subscription-lifecycle";
 import { createServiceRoleClient } from "@/lib/supabase-service-role";
@@ -159,6 +161,15 @@ export async function POST(request: Request, context: Context) {
       { status: http },
     );
   }
+
+  await syncBusinessArchivedFlag(
+    admin,
+    id,
+    isSubscriptionPeriodActive({
+      status: result.status,
+      daysRemaining: result.daysRemaining,
+    }),
+  );
 
   return Response.json({
     ok: true,

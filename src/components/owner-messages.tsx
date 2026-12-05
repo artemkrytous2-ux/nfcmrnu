@@ -86,7 +86,14 @@ export function OwnerMessages({
   };
 
   const markRead = async (messageId: string) => {
+    setError("");
     setPendingId(messageId);
+    const previous = messages;
+    const previousUnread = unreadCount;
+    // Optimistically drop from active inbox; DB row is kept with read_at.
+    setMessages((current) => (current ? current.filter((row) => row.id !== messageId) : current));
+    setUnreadCount((count) => Math.max(0, count - 1));
+
     const result = await ownerAuthorized("/api/owner/messages", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -94,6 +101,8 @@ export function OwnerMessages({
     });
     setPendingId(null);
     if (!result.ok) {
+      setMessages(previous);
+      setUnreadCount(previousUnread);
       setError(result.message);
       return;
     }
@@ -148,34 +157,29 @@ export function OwnerMessages({
           {messages === null ? (
             <div className="h-20 animate-pulse rounded-2xl bg-background" />
           ) : messages.length === 0 ? (
-            <p className="text-sm text-muted">Пока нет сообщений.</p>
+            <p className="text-sm text-muted">Нет новых сообщений.</p>
           ) : (
             <ul className="grid gap-3">
               {messages.map((message) => (
                 <li
                   key={message.id}
-                  className={`rounded-2xl border px-4 py-3 ${
-                    message.unread ? "border-accent/40 bg-accent/10" : "border-line bg-background"
-                  }`}
+                  className="rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-[15px] font-semibold tracking-[-0.02em]">
-                        {message.unread ? "Новое · " : ""}
-                        {message.title}
+                        Новое · {message.title}
                       </p>
                       <p className="mt-1 text-[12px] text-muted">{formatDate(message.createdAt)}</p>
                     </div>
-                    {message.unread ? (
-                      <button
-                        type="button"
-                        disabled={pendingId === message.id}
-                        onClick={() => void markRead(message.id)}
-                        className="shrink-0 rounded-full border border-accent/40 px-3 py-1.5 text-xs text-accent disabled:opacity-60"
-                      >
-                        {pendingId === message.id ? "…" : "Прочитано"}
-                      </button>
-                    ) : null}
+                    <button
+                      type="button"
+                      disabled={pendingId === message.id}
+                      onClick={() => void markRead(message.id)}
+                      className="shrink-0 rounded-full border border-accent/40 px-3 py-1.5 text-xs text-accent disabled:opacity-60"
+                    >
+                      {pendingId === message.id ? "…" : "Прочитано"}
+                    </button>
                   </div>
                   <p className="mt-3 whitespace-pre-wrap text-[15px] leading-6 text-foreground">{message.body}</p>
                 </li>

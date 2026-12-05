@@ -1,19 +1,25 @@
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
 import {
-  AppWindow,
-  ClipboardList,
-  Link2,
+  Bell,
+  Gift,
+  ListChecks,
   ListOrdered,
   Percent,
-  Printer,
   QrCode,
   Settings2,
   ShoppingBag,
   Smartphone,
-  UtensilsCrossed,
+  Wallet,
+  Zap,
 } from "lucide-react";
-import { MONTH_PLAN_BENEFITS, SIX_MONTH_EXTRA_BENEFITS } from "@/lib/activation-plans";
+import { HomePurchaseButton, HomePurchaseLeadsProvider } from "@/components/home-purchase-leads";
+import { MONTH_PLAN_BENEFITS } from "@/lib/activation-plans";
+
+/** Homepage-only gift line for the 6-month tariff card (marketing copy). */
+const SIX_MONTH_HOME_GIFTS = ["Собственный домен в подарок"] as const;
 
 export const metadata: Metadata = {
   title: "NFCMENU",
@@ -23,53 +29,89 @@ export const metadata: Metadata = {
 
 const restaurantExample = "/m/nfcmenu-demo";
 const salonExample = "/m/salonkrasotidemo";
-const orderHref = "https://t.me/artuomk";
 
 const examples = [
   { title: "Кафе и рестораны", href: restaurantExample },
   { title: "Салоны красоты", href: salonExample },
 ];
 
-const essentials = [
+/** Weight-only emphasis — inherits parent color (no accent tint in features). */
+function HomeEm({ children }: { children: ReactNode }) {
+  return <span className="font-semibold">{children}</span>;
+}
+
+const essentials: {
+  key: string;
+  title: ReactNode;
+  text: ReactNode;
+  icon: LucideIcon;
+}[] = [
   {
-    title: "Меню и услуги",
-    text: "Клиенты видят актуальные предложения, фотографии и цены.",
-    icon: UtensilsCrossed,
-  },
-  {
-    title: "Заказы и заявки",
-    text: "Клиенты могут оформить заказ или связаться с заведением.",
-    icon: ClipboardList,
-  },
-  {
-    title: "Управление без программиста",
-    text: "Вы самостоятельно меняете меню, услуги, фотографии и информацию через личный кабинет.",
-    icon: Settings2,
-  },
-  {
-    title: "Своё приложение для заведения",
-    text: "Задайте индивидуальное название, загрузите собственную иконку и управляйте оформлением приложения прямо из личного кабинета.",
-    icon: AppWindow,
-  },
-  {
-    title: "Больше повторных заказов",
-    text: "Клиент в один клик сохраняет ваш сайт как приложение на экран смартфона — ваш бренд всегда под рукой, и гость возвращается к вам, а не уходит к конкурентам.",
-    icon: Smartphone,
-  },
-  {
-    title: "0% комиссии с продаж",
-    text: "Вся выручка с заказов и заявок остается у вас — вы не платите процент агрегаторам.",
+    key: "zero-commission",
+    title: (
+      <>
+        <HomeEm>0%</HomeEm> комиссии с заказов
+      </>
+    ),
+    text: "Вся выручка с доставки, самовывоза и зала остается у вас — вы не отдаете 25–35% агрегаторам.",
     icon: Percent,
   },
   {
-    title: "Экономия на печати меню",
-    text: "Меняйте цены и добавляйте сезонные позиции в личном кабинете, не тратя деньги на перепечатку полиграфии.",
-    icon: Printer,
+    key: "pwa-app",
+    title: "Свое приложение без затрат на разработку",
+    text: "Гость в один клик сохраняет ваше меню на главный экран смартфона с вашей иконкой и названием. Вы всегда у него перед глазами — повторных заказов становится больше.",
+    icon: Smartphone,
   },
   {
-    title: "Удобно для соцсетей и карт",
-    text: "Одна короткая ссылка для Яндекс Карт, 2ГИС, мессенджеров и QR-кодов на столиках вместо неудобных PDF-файлов.",
-    icon: Link2,
+    key: "messenger-orders",
+    title: "Заказы мгновенно приходят в Telegram и MAX",
+    text: "Клиента никуда не перекидывает: он нажал «Заказать» на сайте — у вас на кухне или на кассе в боте уже появляется уведомление с составом заказа, временем и контактом гостя.",
+    icon: Bell,
+  },
+  {
+    key: "order-tracker",
+    title: "Гости отслеживают статус заказа онлайн",
+    text: "После оформления гость может открыть страницу своего заказа и видеть его актуальный статус. Не нужно звонить заведению или писать кассиру, чтобы узнать, что происходит с заказом.",
+    icon: ListChecks,
+  },
+  {
+    key: "trial",
+    title: (
+      <>
+        <HomeEm>7 дней бесплатно</HomeEm> без привязки карты
+      </>
+    ),
+    text: (
+      <>
+        Запускаете сами за <HomeEm>10 минут</HomeEm> или отдаете нам — перенесем всё ваше меню под ключ за{" "}
+        <HomeEm>1 490 ₽</HomeEm>.
+      </>
+    ),
+    icon: Gift,
+  },
+  {
+    key: "payments",
+    title: "Удобная оплата: переводом или при получении",
+    text: "Гость выбирает удобный способ: оплачивает заказ переводом или рассчитывается при получении. Вы сами определяете, какие способы оплаты доступны вашим гостям.",
+    icon: Wallet,
+  },
+  {
+    key: "menu-control",
+    title: "Меняете цены и стоп-лист с телефона за 10 секунд",
+    text: "Больше не нужно платить дизайнерам и перепечатывать бумажное меню при каждом подорожании продуктов.",
+    icon: Settings2,
+  },
+  {
+    key: "qr-print",
+    title: "Готовые макеты QR-кодов для печати без дизайнера",
+    text: "Система сама генерирует стильные таблички с вашим логотипом и QR-кодом: отдельно для заказов по меню и отдельно для сбора 5-звездочных отзывов на Яндекс Картах и 2ГИС.",
+    icon: QrCode,
+  },
+  {
+    key: "speed",
+    title: "Работает молниеносно даже на слабом интернете",
+    text: "Фотографии блюд сжимаются и кэшируются, а удобная кнопка + позволяет гостю собрать корзину за пару секунд.",
+    icon: Zap,
   },
 ];
 
@@ -96,6 +138,7 @@ const howItWorks = [
 
 export default function Home() {
   return (
+    <HomePurchaseLeadsProvider>
     <div id="top" className="home flex min-h-full flex-1 flex-col bg-background text-foreground">
       <header className="sticky top-0 z-20 border-b border-line bg-background/90 backdrop-blur-md">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-5 py-3 sm:px-8">
@@ -150,14 +193,16 @@ export default function Home() {
 
         <section id="features" className="scroll-mt-20 border-t border-line">
           <div className="home-shell">
-            <h2 className="home-h2">Всё необходимое для вашего заведения</h2>
+            <h2 className="home-h2">
+              Почему заведения подключают NFCMENU за <HomeEm>10 минут</HomeEm>
+            </h2>
             <ul className="home-section-gap home-grid-2">
               {essentials.map((item) => {
                 const Icon = item.icon;
                 return (
-                  <li key={item.title} className="home-card">
+                  <li key={item.key} className="home-card">
                     <div className="flex items-start gap-4">
-                      <span className="home-icon">
+                      <span className="home-icon home-icon-muted">
                         <Icon className="size-5" aria-hidden="true" strokeWidth={1.75} />
                       </span>
                       <div className="min-w-0">
@@ -263,14 +308,9 @@ export default function Home() {
                     </li>
                   ))}
                 </ul>
-                <a
-                  href={orderHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="home-cta home-btn mt-8"
-                >
+                <HomePurchaseButton offerCode="month_990" className="home-cta home-btn mt-8">
                   Подключить
-                </a>
+                </HomePurchaseButton>
               </article>
 
               <article className="home-card-accent flex flex-col">
@@ -278,7 +318,7 @@ export default function Home() {
                   <h3 className="home-label">На 6 месяцев</h3>
                   <p className="text-[12px] font-semibold tracking-[0.06em] text-accent uppercase">Выгодно</p>
                 </div>
-                <p className="home-price mt-6">5 490 ₽</p>
+                <p className="home-price mt-6">4 490 ₽</p>
                 <p className="home-body mt-3">за 6 месяцев</p>
                 <ul className="mt-8 space-y-3.5 border-t border-line/80 pt-8 text-[15px] leading-6">
                   {MONTH_PLAN_BENEFITS.map((benefit) => (
@@ -289,9 +329,9 @@ export default function Home() {
                   ))}
                 </ul>
                 <div className="mt-6 rounded-2xl border border-accent/40 bg-background/60 px-4 py-4">
-                  <p className="home-label text-accent">Бесплатная настройка сайта под ключ</p>
+                  <p className="home-label text-accent">В подарок</p>
                   <ul className="mt-3 space-y-2.5 text-[15px] leading-6">
-                    {SIX_MONTH_EXTRA_BENEFITS.map((benefit) => (
+                    {SIX_MONTH_HOME_GIFTS.map((benefit) => (
                       <li key={benefit} className="flex gap-3 font-medium">
                         <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
                         <span>{benefit}</span>
@@ -299,14 +339,9 @@ export default function Home() {
                     ))}
                   </ul>
                 </div>
-                <a
-                  href={orderHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="home-cta home-btn mt-8"
-                >
+                <HomePurchaseButton offerCode="months6_4490" className="home-cta home-btn mt-8">
                   Подключить
-                </a>
+                </HomePurchaseButton>
               </article>
             </div>
           </div>
@@ -326,17 +361,15 @@ export default function Home() {
                 </div>
                 <div className="flex shrink-0 flex-col items-start gap-4 lg:items-end">
                   <p>
-                    <span className="home-price block text-[2rem] sm:text-[2.25rem]">1 990 ₽</span>
+                    <span className="home-price block text-[2rem] sm:text-[2.25rem]">1 490 ₽</span>
                     <span className="home-body mt-2 block">разовая оплата</span>
                   </p>
-                  <a
-                    href={orderHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <HomePurchaseButton
+                    offerCode="site_setup_1490"
                     className="home-cta home-btn w-full sm:w-auto"
                   >
                     Заказать настройку
-                  </a>
+                  </HomePurchaseButton>
                 </div>
               </div>
             </article>
@@ -350,5 +383,6 @@ export default function Home() {
         </div>
       </footer>
     </div>
+    </HomePurchaseLeadsProvider>
   );
 }

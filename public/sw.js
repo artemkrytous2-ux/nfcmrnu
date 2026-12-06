@@ -251,8 +251,9 @@ self.addEventListener("notificationclick", (event) => {
 });
 
 async function handlePushEvent(event) {
-  let title = "ВАШ ЗАКАЗ ГОТОВ";
-  let body = "Можно забирать!";
+  // Fixed Russian copy only — do not surface payload title/body (avoids English labels).
+  const title = "ВАШ ЗАКАЗ ГОТОВ";
+  const body = "Можете забирать";
   let url = "/";
   let parsedJson = false;
 
@@ -260,24 +261,11 @@ async function handlePushEvent(event) {
     try {
       const payload = event.data.json();
       parsedJson = true;
-      if (payload && typeof payload === "object") {
-        if (typeof payload.title === "string" && payload.title.trim()) {
-          title = payload.title.trim().slice(0, 80);
-        }
-        if (typeof payload.body === "string" && payload.body.trim()) {
-          body = payload.body.trim().slice(0, 120);
-        }
-        if (typeof payload.url === "string" && payload.url.trim()) {
-          url = sanitizeOpenPath(payload.url);
-        }
+      if (payload && typeof payload === "object" && typeof payload.url === "string" && payload.url.trim()) {
+        url = sanitizeOpenPath(payload.url);
       }
     } catch {
-      try {
-        const text = event.data.text();
-        if (text) body = text.slice(0, 120);
-      } catch {
-        // keep defaults
-      }
+      // Ignore non-JSON / text payloads for visible copy; URL stays default.
     }
   }
 

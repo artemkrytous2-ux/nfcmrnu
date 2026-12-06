@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Minus, Plus } from "lucide-react";
+import { DishPhoto } from "@/components/dish-photo";
 import { formatPrice, type Dish, type Venue } from "@/lib/menu";
+import { menuPhotoUrl } from "@/lib/photos";
 import {
   availableChannels,
   buildOrderMessage,
@@ -170,7 +172,16 @@ export function OrderCart({
     return dishes.flatMap((dish) => {
       const quantity = quantities[dish.id] ?? 0;
       if (!dish.visible || quantity <= 0) return [];
-      return [{ id: dish.id, name: dish.name, price: dish.price, quantity }];
+      return [
+        {
+          id: dish.id,
+          name: dish.name,
+          price: dish.price,
+          quantity,
+          description: dish.description,
+          image: dish.image,
+        },
+      ];
     });
   }, [quantities, dishes]);
 
@@ -785,17 +796,30 @@ export function OrderCart({
         ) : (
           <ul className="mt-4 divide-y divide-line">
             {lines.map((line) => (
-              <li key={line.id} className="flex items-center gap-3 py-3">
+              <li key={line.id} className="flex items-start gap-3 py-3">
+                <DishPhoto
+                  src={menuPhotoUrl(line.image ?? "")}
+                  alt=""
+                  className="size-14 shrink-0 rounded-2xl"
+                  sizes="56px"
+                />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm">{line.name}</p>
+                  <p className="text-sm font-medium break-words text-foreground">{line.name}</p>
+                  {line.description?.trim() ? (
+                    <p className="mt-1 text-sm leading-5 break-words text-muted">
+                      {line.description.trim()}
+                    </p>
+                  ) : null}
                   <p className="mt-1 text-xs text-muted">
                     {formatPrice(line.price)} · {formatPrice(lineTotal(line))}
                   </p>
                 </div>
-                <Quantity
-                  value={line.quantity}
-                  onChange={(quantity) => onQuantity(line.id, quantity)}
-                />
+                <div className="shrink-0 self-center">
+                  <Quantity
+                    value={line.quantity}
+                    onChange={(quantity) => onQuantity(line.id, quantity)}
+                  />
+                </div>
               </li>
             ))}
           </ul>
@@ -1167,50 +1191,67 @@ export function OrderCart({
             role="dialog"
             aria-modal="true"
             aria-labelledby="guest-order-confirm-title"
-            className="relative z-10 flex max-h-[92dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-t-[22px] border border-line bg-background sm:mx-4 sm:rounded-[22px]"
+            className="relative z-10 flex max-h-[92dvh] w-full max-w-[440px] flex-col overflow-hidden rounded-t-[22px] border border-line bg-card sm:mx-4 sm:rounded-[22px]"
           >
             <div className="border-b border-line px-4 py-4 sm:px-5">
               <h3
                 id="guest-order-confirm-title"
-                className="text-[18px] leading-tight font-extrabold tracking-[-0.02em]"
+                className="text-[17px] font-semibold leading-6 text-foreground"
               >
                 Подтверждение заказа
               </h3>
-              <p className="mt-2 text-sm leading-5 text-muted">
+              <p className="mt-1.5 text-sm leading-6 text-muted">
                 Проверьте состав и способ оплаты перед отправкой.
               </p>
             </div>
 
             <div className="overflow-y-auto px-4 py-4 sm:px-5">
-              <p className="text-[12px] font-medium tracking-[0.08em] text-muted uppercase">Состав</p>
+              <p className="text-sm text-muted">Состав</p>
               <ul className="mt-3 divide-y divide-line">
                 {lines.map((line) => (
-                  <li key={line.id} className="flex items-start justify-between gap-3 py-3">
+                  <li key={line.id} className="flex items-start gap-3 py-3">
+                    <DishPhoto
+                      src={menuPhotoUrl(line.image ?? "")}
+                      alt=""
+                      className="size-14 shrink-0 rounded-2xl"
+                      sizes="56px"
+                    />
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium break-words">{line.name}</p>
+                      <div className="flex items-start justify-between gap-3">
+                        <p className="min-w-0 flex-1 text-sm font-medium break-words text-foreground">
+                          {line.name}
+                        </p>
+                        <p className="shrink-0 text-sm font-semibold text-foreground">
+                          {formatPrice(lineTotal(line))}
+                        </p>
+                      </div>
+                      {line.description?.trim() ? (
+                        <p className="mt-1 w-full text-sm leading-5 break-words text-muted">
+                          {line.description.trim()}
+                        </p>
+                      ) : null}
                       <p className="mt-1 text-xs text-muted">
                         {formatPrice(line.price)} × {line.quantity}
                       </p>
                     </div>
-                    <p className="shrink-0 text-sm font-semibold">{formatPrice(lineTotal(line))}</p>
                   </li>
                 ))}
               </ul>
 
               <div className="menu-on-accent mt-4 flex items-center justify-between rounded-2xl bg-accent px-4 py-3.5">
                 <span className="text-sm font-medium">Итого</span>
-                <span className="text-[17px] font-extrabold">{formatPrice(total)}</span>
+                <span className="text-sm font-semibold">{formatPrice(total)}</span>
               </div>
 
               {paymentMethod ? (
-                <p className="mt-4 text-sm leading-5 text-foreground">
+                <p className="mt-4 text-sm leading-6 text-foreground">
                   <span className="text-muted">Оплата: </span>
                   <span className="font-medium">{guestPaymentMethodLabel[paymentMethod]}</span>
                 </p>
               ) : null}
 
               <div className="mt-4 rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3">
-                <p className="text-sm leading-5 text-foreground">
+                <p className="text-sm leading-6 text-foreground">
                   После подтверждения заказ сразу отправится заведению. Изменить его самостоятельно
                   будет нельзя.
                 </p>
@@ -1219,12 +1260,12 @@ export function OrderCart({
               {error ? <p className="menu-danger mt-4 text-sm">{error}</p> : null}
             </div>
 
-            <div className="flex flex-col gap-2 border-t border-line px-4 py-4 sm:px-5 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <div className="flex flex-col gap-3 border-t border-line px-4 py-4 sm:px-5 pb-[max(1rem,env(safe-area-inset-bottom))]">
               <button
                 type="button"
                 disabled={pending}
                 onClick={() => void submit()}
-                className="menu-on-accent flex min-h-14 w-full shrink-0 items-center justify-center rounded-full bg-accent px-4 py-3 text-center text-[17px] font-semibold leading-5 break-words disabled:opacity-60"
+                className="menu-on-accent flex h-14 w-full shrink-0 items-center justify-center rounded-full bg-accent px-4 text-center text-[17px] font-semibold leading-5 disabled:opacity-60"
               >
                 {pending ? "Отправляем заказ…" : "Подтвердить и отправить заказ"}
               </button>
@@ -1232,7 +1273,7 @@ export function OrderCart({
                 type="button"
                 disabled={pending}
                 onClick={closeConfirm}
-                className="flex min-h-14 w-full shrink-0 items-center justify-center rounded-full border border-line bg-card px-4 py-3 text-center text-[17px] font-semibold leading-5 break-words text-foreground disabled:opacity-60"
+                className="flex h-14 w-full shrink-0 items-center justify-center rounded-full border border-line bg-background px-4 text-center text-[17px] font-semibold leading-5 text-foreground disabled:opacity-60"
               >
                 Вернуться и изменить
               </button>

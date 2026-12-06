@@ -5,6 +5,10 @@ export type CartLine = {
   name: string;
   price: number;
   quantity: number;
+  /** Guest-facing dish copy; optional for server-replay lines. */
+  description?: string;
+  /** Dish image path/URL for cart and confirm rows; optional for server-replay lines. */
+  image?: string;
 };
 
 export type Pickup = "now" | "soon" | "time";

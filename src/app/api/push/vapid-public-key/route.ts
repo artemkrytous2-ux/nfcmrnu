@@ -1,4 +1,5 @@
 import { getWebPushPublicKey } from "@/lib/web-push-config";
+import { logGuestPush } from "@/lib/guest-push-log";
 
 /**
  * Public VAPID key for PushManager.subscribe.
@@ -7,6 +8,7 @@ import { getWebPushPublicKey } from "@/lib/web-push-config";
 export async function GET() {
   const publicKey = getWebPushPublicKey();
   if (!publicKey) {
+    logGuestPush("api.vapid_unavailable");
     return Response.json(
       { ok: false, message: "Push-уведомления не настроены" },
       { status: 503 },

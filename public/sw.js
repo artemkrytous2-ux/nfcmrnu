@@ -254,10 +254,12 @@ async function handlePushEvent(event) {
   let title = "ВАШ ЗАКАЗ ГОТОВ";
   let body = "Можно забирать!";
   let url = "/";
+  let parsedJson = false;
 
   if (event.data) {
     try {
       const payload = event.data.json();
+      parsedJson = true;
       if (payload && typeof payload === "object") {
         if (typeof payload.title === "string" && payload.title.trim()) {
           title = payload.title.trim().slice(0, 80);
@@ -278,6 +280,14 @@ async function handlePushEvent(event) {
       }
     }
   }
+
+  // Safe diagnostics only — no payload body / full path query with secrets.
+  console.info("[guest-push-sw]", {
+    stage: "push.received",
+    hasData: Boolean(event.data),
+    parsedJson,
+    openPathOk: url.startsWith("/m/"),
+  });
 
   await self.registration.showNotification(title, {
     body,

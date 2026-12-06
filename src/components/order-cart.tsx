@@ -131,6 +131,10 @@ export function OrderCart({
   const [pushError, setPushError] = useState("");
   /** Order id for which guest closed the push sheet (X / «Не сейчас»). */
   const [pushDismissedOrderId, setPushDismissedOrderId] = useState<string | null>(null);
+  /** Order id for which silent bind finished (success or fail) — gates late-subscribe banner. */
+  const [pushSilentAttemptedOrderId, setPushSilentAttemptedOrderId] = useState<string | null>(
+    null,
+  );
   /** True once guest engages checkout (form ticket / focus) — defers transfer fetch. */
   const [checkoutActive, setCheckoutActive] = useState(false);
   const idempotencyKeyRef = useRef<string | null>(null);
@@ -201,7 +205,7 @@ export function OrderCart({
     };
   }, [placedOrderId, placedStatus]);
 
-  // Permission already granted: bind quietly, no sheet.
+  // Permission already granted: bind quietly; retry later if save failed.
   useEffect(() => {
     if (!placed || !placedOrderId || !vapidPublicKey) return;
     if (placedStatus === "done" || placedStatus === "cancelled") return;
@@ -214,6 +218,7 @@ export function OrderCart({
     if (pushSilentBindOrderIdRef.current === placedOrderId) return;
 
     let cancelled = false;
+    // Lock only for this in-flight attempt; clear on failure so late subscribe can retry.
     pushSilentBindOrderIdRef.current = placedOrderId;
 
     void subscribeGuestOrderPush({
@@ -224,9 +229,15 @@ export function OrderCart({
       silentIfGranted: true,
     }).then((result) => {
       if (cancelled) return;
+      setPushSilentAttemptedOrderId(placedOrderId);
       if (result.ok) {
         setPushSubscribed(true);
         setPushError("");
+        return;
+      }
+      // Allow another silent attempt / compact banner CTA after a failed bind.
+      if (pushSilentBindOrderIdRef.current === placedOrderId) {
+        pushSilentBindOrderIdRef.current = null;
       }
     });
 
@@ -250,15 +261,20 @@ export function OrderCart({
       (pushDismissedOrderId === placedOrderId ||
         isGuestPushPromptDismissedForOrder(placedOrderId)),
   );
+  const pushSilentAttempted = Boolean(
+    placedOrderId && pushSilentAttemptedOrderId === placedOrderId,
+  );
+  // First-time prompt (default) or late subscribe after granted bind failed.
   const showPushSheet = Boolean(
     placed &&
       placed.status !== "done" &&
       placed.status !== "cancelled" &&
       guestPushSupported() &&
-      pushPermission === "default" &&
       vapidPublicKey &&
       !pushSubscribed &&
-      !pushDismissedForActiveOrder,
+      !pushDismissedForActiveOrder &&
+      (pushPermission === "default" ||
+        (pushPermission === "granted" && pushSilentAttempted)),
   );
   const showPushSubscribed = Boolean(
     placed &&
@@ -1010,6 +1026,7 @@ export function OrderCart({
                   setPushSubscribed(false);
                   setPushError("");
                   setPushDismissedOrderId(null);
+                  setPushSilentAttemptedOrderId(null);
                   setVapidPublicKey(null);
                   setComment("");
                   setWebsite("");
@@ -1047,59 +1064,46 @@ export function OrderCart({
       ) : null}
 
       {showPushSheet && placed ? (
-        <div className="fixed inset-0 z-[45] flex items-end justify-center sm:items-end">
-          <button
-            type="button"
-            aria-label="Закрыть предложение уведомлений"
-            className="absolute inset-0 bg-black/40"
-            disabled={pushPending}
-            onClick={() => {
-              dismissGuestPushPromptForOrder(placed.orderId);
-              setPushDismissedOrderId(placed.orderId);
-              setPushError("");
-            }}
-          />
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-[45] flex justify-center px-3 pt-[max(0.5rem,env(safe-area-inset-top))]">
           <div
             role="dialog"
-            aria-modal="true"
+            aria-modal="false"
             aria-labelledby="guest-push-optin-title"
-            className="relative z-10 w-full max-w-[440px] rounded-t-[22px] border border-line bg-background px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:mx-4 sm:mb-4 sm:rounded-[22px]"
+            className="pointer-events-auto w-full max-w-[440px] rounded-2xl border border-line bg-background/95 px-3 py-2.5 shadow-lg backdrop-blur-md"
           >
-            <div className="mb-3 flex items-start justify-between gap-3">
-              <h3
-                id="guest-push-optin-title"
-                className="text-[17px] font-semibold leading-6 text-foreground"
-              >
-                Получать уведомления, когда заказ будет готов?
-              </h3>
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <h3
+                  id="guest-push-optin-title"
+                  className="text-sm font-semibold leading-5 text-foreground break-words"
+                >
+                  Прислать push, когда заказ будет готов?
+                </h3>
+                <p className="mt-1 text-xs leading-4 text-muted break-words">
+                  Короткое уведомление «ВАШ ЗАКАЗ ГОТОВ». Статус заказа и без этого виден здесь.
+                  {isLikelyIosDevice() ? " На iPhone — с экрана «Домой», iOS 16.4+." : ""}
+                </p>
+              </div>
               <button
                 type="button"
-                aria-label="Закрыть"
+                aria-label="Закрыть предложение уведомлений"
                 disabled={pushPending}
                 onClick={() => {
                   dismissGuestPushPromptForOrder(placed.orderId);
                   setPushDismissedOrderId(placed.orderId);
                   setPushError("");
                 }}
-                className="grid size-9 shrink-0 place-items-center rounded-full border border-line text-lg leading-none text-muted"
+                className="grid size-9 shrink-0 place-items-center rounded-full border border-line text-lg leading-none text-muted disabled:opacity-60"
               >
                 ×
               </button>
             </div>
-            <p className="text-sm leading-6 text-muted">
-              Мы пришлём push «ВАШ ЗАКАЗ ГОТОВ». Заказ и статус на этой странице работают и без уведомлений.
-            </p>
-            {isLikelyIosDevice() ? (
-              <p className="mt-2 text-xs leading-5 text-muted">
-                На iPhone нужен сайт с экрана «Домой» и iOS 16.4+.
-              </p>
-            ) : null}
             {pushError ? (
-              <p className="menu-danger mt-3 text-sm" role="status">
+              <p className="menu-danger mt-2 text-xs leading-4 break-words" role="status">
                 {pushError}
               </p>
             ) : null}
-            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+            <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
               <button
                 type="button"
                 disabled={pushPending || !vapidPublicKey}
@@ -1112,6 +1116,7 @@ export function OrderCart({
                     orderId: placed.orderId,
                     idempotencyKey: placed.idempotencyKey,
                     vapidPublicKey,
+                    silentIfGranted: pushPermission === "granted",
                   }).then((result) => {
                     setPushPending(false);
                     if (result.ok) {
@@ -1128,7 +1133,7 @@ export function OrderCart({
                     setPushError(result.message);
                   });
                 }}
-                className="menu-on-accent flex h-12 flex-1 items-center justify-center rounded-full bg-accent px-4 text-sm font-semibold disabled:opacity-60"
+                className="menu-on-accent flex min-h-11 w-full shrink-0 flex-1 items-center justify-center rounded-full bg-accent px-4 py-2.5 text-sm font-semibold disabled:opacity-60 sm:min-w-0"
               >
                 {pushPending ? "Подключаем…" : "Подключить"}
               </button>
@@ -1140,7 +1145,7 @@ export function OrderCart({
                   setPushDismissedOrderId(placed.orderId);
                   setPushError("");
                 }}
-                className="flex h-12 flex-1 items-center justify-center rounded-full border border-line px-4 text-sm font-medium text-foreground disabled:opacity-60"
+                className="flex min-h-11 w-full shrink-0 flex-1 items-center justify-center rounded-full border border-line px-4 py-2.5 text-sm font-medium text-foreground disabled:opacity-60 sm:min-w-0"
               >
                 Не сейчас
               </button>
@@ -1219,7 +1224,7 @@ export function OrderCart({
                 type="button"
                 disabled={pending}
                 onClick={() => void submit()}
-                className="menu-on-accent flex h-14 w-full items-center justify-center rounded-full bg-accent text-[17px] font-semibold disabled:opacity-60"
+                className="menu-on-accent flex min-h-14 w-full shrink-0 items-center justify-center rounded-full bg-accent px-4 py-3 text-center text-[17px] font-semibold leading-5 break-words disabled:opacity-60"
               >
                 {pending ? "Отправляем заказ…" : "Подтвердить и отправить заказ"}
               </button>
@@ -1227,7 +1232,7 @@ export function OrderCart({
                 type="button"
                 disabled={pending}
                 onClick={closeConfirm}
-                className="flex h-12 w-full items-center justify-center rounded-full border border-line bg-card text-[15px] font-medium text-foreground disabled:opacity-60"
+                className="flex min-h-14 w-full shrink-0 items-center justify-center rounded-full border border-line bg-card px-4 py-3 text-center text-[17px] font-semibold leading-5 break-words text-foreground disabled:opacity-60"
               >
                 Вернуться и изменить
               </button>

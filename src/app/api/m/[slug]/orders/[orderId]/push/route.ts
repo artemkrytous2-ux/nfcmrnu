@@ -1,4 +1,5 @@
 import { saveGuestOrderPushSubscription } from "@/lib/guest-order-push";
+import { logGuestPush, shortId } from "@/lib/guest-push-log";
 
 type Body = {
   idempotencyKey?: unknown;
@@ -42,6 +43,13 @@ export async function POST(
       : "";
   body = {};
 
+  logGuestPush("api.push_bind_request", {
+    orderId: shortId(orderId),
+    slugLen: slug.trim().length,
+    hasCapability: Boolean(idempotencyKey.trim()),
+    hasEndpoint: Boolean(endpoint),
+  });
+
   const result = await saveGuestOrderPushSubscription({
     slug,
     orderId,
@@ -53,6 +61,10 @@ export async function POST(
   });
 
   if (!result.ok) {
+    logGuestPush("api.push_bind_reject", {
+      orderId: shortId(orderId),
+      status: result.status,
+    });
     return Response.json({ ok: false, message: result.message }, { status: result.status });
   }
 

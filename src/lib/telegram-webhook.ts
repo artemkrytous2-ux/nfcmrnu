@@ -21,6 +21,7 @@ import {
   parseTelegramCashierCallback,
 } from "@/lib/telegram-order-keyboards";
 import { notifyGuestOrderReady } from "@/lib/guest-order-push";
+import { logGuestPush, shortId } from "@/lib/guest-push-log";
 
 const START_RE = new RegExp(`^/start(?:@${TELEGRAM_LINK_BOT})?(?:\\s+(\\S+))?\\s*$`);
 
@@ -217,7 +218,17 @@ async function handleCashierCallback(admin: SupabaseClient, callback: CallbackQu
   // Guest Web Push when order is done. Replay is safe: per-device ready_notified_at
   // skips already-delivered endpoints and retries only undelivered ones.
   if (parsed.action === "rdy" && result.ok && result.orderStatus.trim().toLowerCase() === "done") {
-    void notifyGuestOrderReady(result.orderId).catch(() => {});
+    logGuestPush("webhook.ready_trigger", {
+      orderId: shortId(result.orderId),
+      replay: result.replay,
+    });
+    void notifyGuestOrderReady(result.orderId).catch((error) => {
+      logGuestPush(
+        "webhook.ready_notify_failed",
+        { orderId: shortId(result.orderId), replay: result.replay },
+        error,
+      );
+    });
   }
 }
 

@@ -1,9 +1,10 @@
 import { randomUUID } from "crypto";
-import * as webpush from "web-push";
+import { sendNotification, setVapidDetails } from "web-push";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceRoleClient } from "@/lib/supabase-service-role";
 import { PUBLIC_MENU_SLUG_PATTERN } from "@/lib/public-menu";
 import { getWebPushVapidConfig, isWebPushConfigured } from "@/lib/web-push-config";
+import { logGuestPush, pushEndpointHost, shortId } from "@/lib/guest-push-log";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IDEMPOTENCY_RE =
@@ -47,6 +48,7 @@ export async function saveGuestOrderPushSubscription(input: {
   subscription: GuestPushSubscriptionInput;
 }): Promise<SaveGuestOrderPushResult> {
   if (!isWebPushConfigured()) {
+    logGuestPush("save.vapid_missing", { slugLen: input.slug.trim().length });
     return {
       ok: false,
       status: 503,
@@ -62,17 +64,29 @@ export async function saveGuestOrderPushSubscription(input: {
   const auth = input.subscription.keys.auth.trim();
 
   if (!PUBLIC_MENU_SLUG_PATTERN.test(slug) || !UUID_RE.test(orderId) || !IDEMPOTENCY_RE.test(idempotencyKey)) {
+    logGuestPush("save.capability_reject", {
+      orderId: shortId(orderId),
+      slugOk: PUBLIC_MENU_SLUG_PATTERN.test(slug),
+      orderIdOk: UUID_RE.test(orderId),
+      capabilityOk: IDEMPOTENCY_RE.test(idempotencyKey),
+    });
     return notFound();
   }
   if (!isValidPushEndpoint(endpoint) || p256dh.length < 8 || auth.length < 8) {
+    logGuestPush("save.subscription_invalid", {
+      orderId: shortId(orderId),
+      endpointHost: pushEndpointHost(endpoint),
+    });
     return { ok: false, status: 400, message: "Некорректная подписка" };
   }
   if (endpoint.length > 2048 || p256dh.length > 512 || auth.length > 512) {
+    logGuestPush("save.subscription_too_long", { orderId: shortId(orderId) });
     return { ok: false, status: 400, message: "Некорректная подписка" };
   }
 
   const admin = createServiceRoleClient();
   if (!admin) {
+    logGuestPush("save.admin_unavailable", { orderId: shortId(orderId) });
     return { ok: false, status: 503, message: "Сервер временно недоступен" };
   }
 
@@ -109,6 +123,7 @@ export async function saveGuestOrderPushSubscription(input: {
     typeof requestRow.order_id !== "string" ||
     requestRow.order_id.toLowerCase() !== orderId
   ) {
+    logGuestPush("save.capability_mismatch", { orderId: shortId(orderId) });
     return notFound();
   }
 
@@ -119,10 +134,14 @@ export async function saveGuestOrderPushSubscription(input: {
     .eq("business_id", businessId)
     .maybeSingle();
 
-  if (orderError || !order) return notFound();
+  if (orderError || !order) {
+    logGuestPush("save.order_missing", { orderId: shortId(orderId) });
+    return notFound();
+  }
 
   const status = typeof order.status === "string" ? order.status.trim().toLowerCase() : "";
   if (status === "cancelled") {
+    logGuestPush("save.order_cancelled", { orderId: shortId(orderId) });
     return {
       ok: false,
       status: 409,
@@ -130,6 +149,10 @@ export async function saveGuestOrderPushSubscription(input: {
     };
   }
   if (status !== "new" && status !== "accepted" && status !== "done") {
+    logGuestPush("save.order_status_reject", {
+      orderId: shortId(orderId),
+      status,
+    });
     return notFound();
   }
 
@@ -142,7 +165,21 @@ export async function saveGuestOrderPushSubscription(input: {
     auth,
   });
 
-  if (!saved.ok) return saved;
+  if (!saved.ok) {
+    logGuestPush("save.upsert_failed", {
+      orderId: shortId(orderId),
+      status: saved.status,
+      endpointHost: pushEndpointHost(endpoint),
+    });
+    return saved;
+  }
+
+  logGuestPush("save.ok", {
+    orderId: shortId(orderId),
+    orderStatus: status,
+    endpointHost: pushEndpointHost(endpoint),
+    lateDeliver: status === "done",
+  });
 
   if (status === "done") {
     await deliverGuestOrderReadyPushes(admin, orderId, { forceSchedule: true });
@@ -158,11 +195,20 @@ export async function saveGuestOrderPushSubscription(input: {
  */
 export async function notifyGuestOrderReady(orderIdRaw: string): Promise<void> {
   const orderId = orderIdRaw.trim().toLowerCase();
-  if (!UUID_RE.test(orderId)) return;
-  if (!isWebPushConfigured()) return;
+  if (!UUID_RE.test(orderId)) {
+    logGuestPush("notify.bad_order_id");
+    return;
+  }
+  if (!isWebPushConfigured()) {
+    logGuestPush("notify.vapid_missing", { orderId: shortId(orderId) });
+    return;
+  }
 
   const admin = createServiceRoleClient();
-  if (!admin) return;
+  if (!admin) {
+    logGuestPush("notify.admin_unavailable", { orderId: shortId(orderId) });
+    return;
+  }
 
   const { data: order, error } = await admin
     .from("orders")
@@ -170,9 +216,23 @@ export async function notifyGuestOrderReady(orderIdRaw: string): Promise<void> {
     .eq("id", orderId)
     .maybeSingle();
 
-  if (error || !order) return;
-  if ((order.status ?? "").trim().toLowerCase() !== "done") return;
+  if (error || !order) {
+    logGuestPush("notify.order_missing", {
+      orderId: shortId(orderId),
+      dbError: Boolean(error),
+    });
+    return;
+  }
+  const status = (order.status ?? "").trim().toLowerCase();
+  if (status !== "done") {
+    logGuestPush("notify.skip_not_done", {
+      orderId: shortId(orderId),
+      status,
+    });
+    return;
+  }
 
+  logGuestPush("notify.start", { orderId: shortId(orderId) });
   await deliverGuestOrderReadyPushes(admin, orderId, { forceSchedule: true });
 }
 
@@ -314,16 +374,25 @@ async function deliverGuestOrderReadyPushes(
   options?: { forceSchedule?: boolean },
 ): Promise<void> {
   const vapid = getWebPushVapidConfig();
-  if (!vapid) return;
+  if (!vapid) {
+    logGuestPush("deliver.vapid_missing", { orderId: shortId(orderId) });
+    return;
+  }
 
   if (options?.forceSchedule) {
     const now = new Date().toISOString();
-    await admin
+    const { error: scheduleError } = await admin
       .from("guest_order_push_subscriptions")
       .update({ next_deliver_at: now, updated_at: now })
       .eq("order_id", orderId)
       .is("ready_notified_at", null)
       .lt("deliver_attempt_count", MAX_DELIVER_ATTEMPTS);
+    if (scheduleError) {
+      logGuestPush("deliver.force_schedule_failed", {
+        orderId: shortId(orderId),
+        code: scheduleError.code ?? "",
+      });
+    }
   }
 
   const { data: rows, error } = await admin
@@ -333,15 +402,50 @@ async function deliverGuestOrderReadyPushes(
     .is("ready_notified_at", null)
     .lt("deliver_attempt_count", MAX_DELIVER_ATTEMPTS);
 
-  if (error || !rows || rows.length === 0) return;
+  if (error) {
+    logGuestPush("deliver.select_failed", {
+      orderId: shortId(orderId),
+      code: error.code ?? "",
+      message: error.message.slice(0, 120),
+    });
+    return;
+  }
+  if (!rows || rows.length === 0) {
+    logGuestPush("deliver.no_subscriptions", { orderId: shortId(orderId) });
+    return;
+  }
 
-  webpush.setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
+  logGuestPush("deliver.candidates", {
+    orderId: shortId(orderId),
+    count: rows.length,
+  });
 
+  setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
+
+  let delivered = 0;
+  let failed = 0;
+  let gone = 0;
+  let skipped = 0;
   for (const raw of rows) {
     const sub = asSubscriptionRow(raw);
-    if (!sub) continue;
-    await deliverToSubscriptionId(admin, sub.id);
+    if (!sub) {
+      skipped += 1;
+      continue;
+    }
+    const result = await deliverToSubscriptionId(admin, sub.id);
+    if (result === "delivered") delivered += 1;
+    else if (result === "failed") failed += 1;
+    else if (result === "gone") gone += 1;
+    else skipped += 1;
   }
+
+  logGuestPush("deliver.done", {
+    orderId: shortId(orderId),
+    delivered,
+    failed,
+    gone,
+    skipped,
+  });
 }
 
 async function deliverToSubscriptionId(
@@ -378,12 +482,27 @@ async function deliverToSubscriptionId(
 
   if (sendResult.ok) {
     const marked = await completeDeliveryWithClaim(admin, claimed.id, claimed.deliverClaimToken);
-    if (marked === "ok") return "delivered";
+    if (marked === "ok") {
+      logGuestPush("send.complete_ok", {
+        subscriptionId: shortId(claimed.id),
+        orderId: shortId(claimed.order_id),
+        endpointHost: pushEndpointHost(claimed.endpoint),
+      });
+      return "delivered";
+    }
     if (marked === "stale") {
+      logGuestPush("send.complete_stale", {
+        subscriptionId: shortId(claimed.id),
+        orderId: shortId(claimed.order_id),
+      });
       // Lease taken by another worker — do not touch their claim / schedule.
       return "skipped";
     }
     // Still own claim but DB mark failed — schedule quick retry under our token.
+    logGuestPush("send.complete_failed", {
+      subscriptionId: shortId(claimed.id),
+      orderId: shortId(claimed.order_id),
+    });
     await failDeliveryWithClaim(admin, claimed.id, claimed.deliverClaimToken, "mark_failed", {
       forceDelaySec: 30,
     });
@@ -392,6 +511,12 @@ async function deliverToSubscriptionId(
 
   if (sendResult.gone) {
     const deleted = await deleteSubscriptionIfClaimed(admin, claimed.id, claimed.deliverClaimToken);
+    logGuestPush("send.gone", {
+      subscriptionId: shortId(claimed.id),
+      orderId: shortId(claimed.order_id),
+      endpointHost: pushEndpointHost(claimed.endpoint),
+      deleted,
+    });
     return deleted ? "gone" : "skipped";
   }
 
@@ -401,6 +526,13 @@ async function deliverToSubscriptionId(
     claimed.deliverClaimToken,
     sendResult.errorCode || "transient",
   );
+  logGuestPush("send.failed", {
+    subscriptionId: shortId(claimed.id),
+    orderId: shortId(claimed.order_id),
+    endpointHost: pushEndpointHost(claimed.endpoint),
+    errorCode: sendResult.errorCode || "transient",
+    scheduled,
+  });
   return scheduled ? "failed" : "skipped";
 }
 
@@ -416,21 +548,48 @@ async function claimSubscriptionForDelivery(
     p_max_attempts: MAX_DELIVER_ATTEMPTS,
   });
 
-  if (error || data == null) return null;
+  if (error) {
+    logGuestPush("claim.rpc_error", {
+      subscriptionId: shortId(subscriptionId),
+      code: error.code ?? "",
+      message: error.message.slice(0, 120),
+    });
+    return null;
+  }
+  if (data == null) {
+    logGuestPush("claim.skipped", { subscriptionId: shortId(subscriptionId) });
+    return null;
+  }
   const raw = Array.isArray(data) ? data[0] : data;
-  if (!raw || typeof raw !== "object") return null;
+  if (!raw || typeof raw !== "object") {
+    logGuestPush("claim.empty_row", { subscriptionId: shortId(subscriptionId) });
+    return null;
+  }
   const storedToken =
     typeof (raw as { deliver_claim_token?: unknown }).deliver_claim_token === "string"
       ? (raw as { deliver_claim_token: string }).deliver_claim_token
       : "";
   // Reject if RPC did not store our unique non-empty claim token.
-  if (!storedToken || storedToken.toLowerCase() !== token.toLowerCase()) return null;
+  if (!storedToken || storedToken.toLowerCase() !== token.toLowerCase()) {
+    logGuestPush("claim.token_mismatch", {
+      subscriptionId: shortId(subscriptionId),
+    });
+    return null;
+  }
   const claimUntilRaw = (raw as { deliver_claim_until?: unknown }).deliver_claim_until;
   const claimUntilMs =
     typeof claimUntilRaw === "string" ? Date.parse(claimUntilRaw) : Number.NaN;
-  if (!Number.isFinite(claimUntilMs) || claimUntilMs <= Date.now()) return null;
+  if (!Number.isFinite(claimUntilMs) || claimUntilMs <= Date.now()) {
+    logGuestPush("claim.expired_lease", {
+      subscriptionId: shortId(subscriptionId),
+    });
+    return null;
+  }
   const row = asSubscriptionRow(raw);
-  if (!row) return null;
+  if (!row) {
+    logGuestPush("claim.bad_row", { subscriptionId: shortId(subscriptionId) });
+    return null;
+  }
   return { ...row, deliverClaimToken: token };
 }
 
@@ -507,7 +666,7 @@ async function sendWithTransientRetries(input: {
 }): Promise<{ ok: true } | { ok: false; gone: boolean; errorCode?: string }> {
   for (let attempt = 1; attempt <= TRANSIENT_SEND_ATTEMPTS; attempt += 1) {
     try {
-      await webpush.sendNotification(
+      await sendNotification(
         {
           endpoint: input.endpoint,
           keys: { p256dh: input.p256dh, auth: input.auth },
@@ -522,6 +681,15 @@ async function sendWithTransientRetries(input: {
     } catch (error) {
       const statusCode = readPushStatusCode(error);
       if (statusCode === 404 || statusCode === 410) {
+        logGuestPush(
+          "send.http_gone",
+          {
+            endpointHost: pushEndpointHost(input.endpoint),
+            statusCode,
+            attempt,
+          },
+          error,
+        );
         return { ok: false, gone: true, errorCode: String(statusCode) };
       }
       const transient =
@@ -531,6 +699,16 @@ async function sendWithTransientRetries(input: {
         statusCode === 408;
       const code = Number.isFinite(statusCode) ? `http_${statusCode}` : "network";
       if (!transient || attempt >= TRANSIENT_SEND_ATTEMPTS) {
+        logGuestPush(
+          "send.http_error",
+          {
+            endpointHost: pushEndpointHost(input.endpoint),
+            statusCode: Number.isFinite(statusCode) ? statusCode : null,
+            attempt,
+            errorCode: code,
+          },
+          error,
+        );
         return { ok: false, gone: false, errorCode: code };
       }
       await sleep(150 * attempt);

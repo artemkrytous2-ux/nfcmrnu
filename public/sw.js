@@ -238,3 +238,139 @@ async function networkOrOffline(request) {
     throw new Error("offline");
   }
 }
+
+/** Guest order ready — payload has no PII (fixed title/body + relative open URL). */
+self.addEventListener("push", (event) => {
+  event.waitUntil(handlePushEvent(event));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = resolveNotificationUrl(event.notification);
+  event.waitUntil(openOrFocusClient(targetUrl));
+});
+
+async function handlePushEvent(event) {
+  let title = "ВАШ ЗАКАЗ ГОТОВ";
+  let body = "Можно забирать!";
+  let url = "/";
+
+  if (event.data) {
+    try {
+      const payload = event.data.json();
+      if (payload && typeof payload === "object") {
+        if (typeof payload.title === "string" && payload.title.trim()) {
+          title = payload.title.trim().slice(0, 80);
+        }
+        if (typeof payload.body === "string" && payload.body.trim()) {
+          body = payload.body.trim().slice(0, 120);
+        }
+        if (typeof payload.url === "string" && payload.url.trim()) {
+          url = sanitizeOpenPath(payload.url);
+        }
+      }
+    } catch {
+      try {
+        const text = event.data.text();
+        if (text) body = text.slice(0, 120);
+      } catch {
+        // keep defaults
+      }
+    }
+  }
+
+  await self.registration.showNotification(title, {
+    body,
+    data: { url },
+    lang: "ru",
+    renotify: false,
+    tag: `nfcmenu-order-ready:${url}`,
+  });
+}
+
+function resolveNotificationUrl(notification) {
+  const raw =
+    notification && notification.data && typeof notification.data.url === "string"
+      ? notification.data.url
+      : "/";
+  return sanitizeOpenPath(raw);
+}
+
+function sanitizeOpenPath(raw) {
+  const value = String(raw || "").trim().split("#")[0];
+  if (!value.startsWith("/") || value.startsWith("//") || value.includes("://")) return "/";
+  const pathOnly = value.split("?")[0];
+  if (!/^\/m\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/i.test(pathOnly)) return "/";
+  return value;
+}
+
+async function openOrFocusClient(targetUrl) {
+  const absolute = new URL(targetUrl, self.location.origin).href;
+  const target = new URL(absolute);
+  const clientsList = await self.clients.matchAll({
+    type: "window",
+    includeUncontrolled: true,
+  });
+
+  const sameOrigin = [];
+  for (const client of clientsList) {
+    if (!client || typeof client.url !== "string") continue;
+    try {
+      const clientUrl = new URL(client.url);
+      if (clientUrl.origin !== self.location.origin) continue;
+      sameOrigin.push({ client, clientUrl });
+    } catch {
+      // skip
+    }
+  }
+
+  // 1) Exact order tracker page already open.
+  const exact = sameOrigin.find(({ clientUrl }) => urlsMatchOrderPage(clientUrl, target));
+  if (exact && "focus" in exact.client) {
+    await exact.client.focus();
+    return;
+  }
+
+  // 2) Prefer public menu windows (/m/...) over /admin|/superadmin.
+  const menuClient =
+    sameOrigin.find(({ clientUrl }) => isPublicMenuPath(clientUrl.pathname)) ||
+    sameOrigin.find(({ clientUrl }) => !isPrivateAppPath(clientUrl.pathname)) ||
+    null;
+
+  if (menuClient && "focus" in menuClient.client) {
+    await menuClient.client.focus();
+    if ("navigate" in menuClient.client && typeof menuClient.client.navigate === "function") {
+      try {
+        await menuClient.client.navigate(absolute);
+        return;
+      } catch {
+        // fall through to openWindow
+      }
+    }
+  }
+
+  if (self.clients.openWindow) {
+    await self.clients.openWindow(absolute);
+  }
+}
+
+function isPublicMenuPath(pathname) {
+  return /^\/m\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/i.test(pathname);
+}
+
+function isPrivateAppPath(pathname) {
+  return (
+    pathname === "/admin" ||
+    pathname.startsWith("/admin/") ||
+    pathname === "/superadmin" ||
+    pathname.startsWith("/superadmin/")
+  );
+}
+
+function urlsMatchOrderPage(clientUrl, targetUrl) {
+  if (clientUrl.origin !== targetUrl.origin) return false;
+  const clientPath = clientUrl.pathname.replace(/\/$/, "") || "/";
+  const targetPath = targetUrl.pathname.replace(/\/$/, "") || "/";
+  if (clientPath !== targetPath) return false;
+  return clientUrl.searchParams.get("order") === targetUrl.searchParams.get("order");
+}

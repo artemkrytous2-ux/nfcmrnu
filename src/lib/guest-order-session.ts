@@ -2,9 +2,17 @@
  * Client-safe helpers for guest order status capability + labels.
  * Never store phone, name, comment, or message text.
  * Do not import server/service-role modules from here.
+ *
+ * Durable store: prefer localStorage, fall back to sessionStorage on write failure.
+ * sessionStorage is also read for migration of older sessions.
+ * latest pointer updates only when explicitly requested (new place).
+ * idempotencyKey stays local-only — never put it in URL, push, or logs.
  */
 
 export type GuestOrderStatus = "new" | "accepted" | "done" | "cancelled";
+
+/** How long a terminal (done/cancelled) tracker stays restorable locally. */
+export const GUEST_ORDER_TERMINAL_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 export type GuestOrderSessionRecord = {
   slug: string;
@@ -22,15 +30,22 @@ export type GuestOrderSessionRecord = {
    * always refresh cancelAvailableUntil via status API after reload.
    */
   createdAt?: string;
+  /** Last known status from place/status poll (local UX only). */
+  status?: GuestOrderStatus;
+  /**
+   * ISO timestamp when the order first became done/cancelled locally.
+   * Used for 24h retention; active orders have no TTL.
+   */
+  terminalAt?: string;
 };
 
 export function guestOrderStatusLabel(status: string): string {
   const value = status.trim().toLowerCase();
-  if (value === "new") return "Заказ отправлен";
+  if (value === "new") return "Отправлен";
   if (value === "accepted") return "Готовится";
   if (value === "done") return "Готов";
   if (value === "cancelled") return "Заказ отменён";
-  return "Заказ отправлен";
+  return "Отправлен";
 }
 
 export function normalizeGuestOrderStatus(value: string): GuestOrderStatus | null {
@@ -52,29 +67,198 @@ export function guestOrderLatestSessionKey(slug: string) {
   return `${LATEST_KEY_PREFIX}${slug.trim().toLowerCase()}`;
 }
 
-export function saveGuestOrderSession(record: GuestOrderSessionRecord) {
+export function isGuestOrderTerminalStatus(status: GuestOrderStatus | string | undefined | null) {
+  return status === "done" || status === "cancelled";
+}
+
+export function isGuestOrderTerminalRetentionExpired(
+  record: Pick<GuestOrderSessionRecord, "status" | "terminalAt">,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!isGuestOrderTerminalStatus(record.status)) return false;
+  if (typeof record.terminalAt !== "string") return false;
+  const terminalMs = Date.parse(record.terminalAt);
+  if (!Number.isFinite(terminalMs)) return false;
+  return nowMs - terminalMs >= GUEST_ORDER_TERMINAL_RETENTION_MS;
+}
+
+/**
+ * Persist a guest order session row.
+ * Pass `{ setAsLatest: true }` only when placing a new order.
+ * Status updates / deep-link restore must omit it so latest stays put.
+ */
+export function saveGuestOrderSession(
+  record: GuestOrderSessionRecord,
+  options?: { setAsLatest?: boolean },
+) {
   if (typeof window === "undefined") return;
+  const normalized = normalizeRecord(record);
+  if (!normalized) return;
+
+  try {
+    writeDurable(
+      guestOrderSessionKey(normalized.slug, normalized.orderId),
+      JSON.stringify(normalized),
+    );
+    if (options?.setAsLatest === true) {
+      writeDurable(guestOrderLatestSessionKey(normalized.slug), normalized.orderId);
+    }
+  } catch {
+    // Quota / private mode — in-memory UI still works; restore is best-effort.
+  }
+}
+
+/**
+ * Merge status (and optional createdAt) into an existing local session.
+ * Sets terminalAt the first time status becomes done/cancelled.
+ * Does not change the latest pointer.
+ * No-op if the session row is missing.
+ */
+export function updateGuestOrderSessionStatus(
+  slug: string,
+  orderId: string,
+  next: { status: GuestOrderStatus; createdAt?: string | null },
+) {
+  if (typeof window === "undefined") return;
+  const existing = readRecordRaw(slug, orderId);
+  if (!existing) return;
+
+  const status = next.status;
+  const createdAt =
+    typeof next.createdAt === "string" && Number.isFinite(Date.parse(next.createdAt))
+      ? new Date(next.createdAt).toISOString()
+      : existing.createdAt;
+
+  let terminalAt = existing.terminalAt;
+  if (isGuestOrderTerminalStatus(status)) {
+    if (!terminalAt || !Number.isFinite(Date.parse(terminalAt))) {
+      terminalAt = new Date().toISOString();
+    }
+  } else {
+    terminalAt = undefined;
+  }
+
+  saveGuestOrderSession({
+    ...existing,
+    status,
+    ...(createdAt ? { createdAt } : {}),
+    ...(terminalAt ? { terminalAt } : {}),
+  });
+}
+
+export function loadLatestGuestOrderSession(slug: string): GuestOrderSessionRecord | null {
+  if (typeof window === "undefined") return null;
+  const normalizedSlug = slug.trim().toLowerCase();
+  if (!normalizedSlug) return null;
+
+  const latestOrderId = readLatestOrderId(normalizedSlug);
+  if (!latestOrderId) return null;
+  return loadGuestOrderSession(normalizedSlug, latestOrderId);
+}
+
+export function loadGuestOrderSession(slug: string, orderId: string): GuestOrderSessionRecord | null {
+  if (typeof window === "undefined") return null;
+  const record = readRecordRaw(slug, orderId);
+  if (!record) return null;
+
+  if (isGuestOrderTerminalRetentionExpired(record)) {
+    clearGuestOrderSession(record.slug, record.orderId);
+    return null;
+  }
+
+  // First observation of a terminal status without terminalAt → start 24h window.
+  // Do not touch latest (may be a deep-linked older order).
+  if (isGuestOrderTerminalStatus(record.status) && !record.terminalAt) {
+    const stamped: GuestOrderSessionRecord = {
+      ...record,
+      terminalAt: new Date().toISOString(),
+    };
+    saveGuestOrderSession(stamped);
+    return stamped;
+  }
+
+  return record;
+}
+
+export function clearGuestOrderSession(slug: string, orderId: string) {
+  if (typeof window === "undefined") return;
+  const normalizedSlug = slug.trim().toLowerCase();
+  const normalizedOrderId = orderId.trim().toLowerCase();
+  if (!normalizedSlug || !normalizedOrderId) return;
+
+  const orderKey = guestOrderSessionKey(normalizedSlug, normalizedOrderId);
+  const latestKey = guestOrderLatestSessionKey(normalizedSlug);
+  removeDurable(orderKey);
+
+  const latest = readLatestOrderId(normalizedSlug);
+  if (latest && latest.toLowerCase() === normalizedOrderId) {
+    removeDurable(latestKey);
+  } else {
+    // Still drop legacy session latest if it pointed here.
+    try {
+      const sessionLatest = window.sessionStorage.getItem(latestKey);
+      if (sessionLatest && sessionLatest.toLowerCase() === normalizedOrderId) {
+        window.sessionStorage.removeItem(latestKey);
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function readRecordRaw(slug: string, orderId: string): GuestOrderSessionRecord | null {
+  const normalizedSlug = slug.trim().toLowerCase();
+  const normalizedOrderId = orderId.trim().toLowerCase();
+  if (!normalizedSlug || !normalizedOrderId) return null;
+
+  try {
+    const raw = readDurable(guestOrderSessionKey(normalizedSlug, normalizedOrderId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GuestOrderSessionRecord>;
+    return normalizeRecord({
+      ...parsed,
+      slug: normalizedSlug,
+      orderId: normalizedOrderId,
+    });
+  } catch {
+    return null;
+  }
+}
+
+function normalizeRecord(record: Partial<GuestOrderSessionRecord>): GuestOrderSessionRecord | null {
+  if (
+    typeof record.slug !== "string" ||
+    typeof record.orderId !== "string" ||
+    typeof record.idempotencyKey !== "string" ||
+    typeof record.orderCode !== "string"
+  ) {
+    return null;
+  }
+
   const slug = record.slug.trim().toLowerCase();
   const orderId = record.orderId.trim().toLowerCase();
   const idempotencyKey = record.idempotencyKey.trim().toLowerCase();
   const orderCode = record.orderCode.trim();
-  if (!slug || !orderId || !idempotencyKey || !orderCode) return;
+  if (!slug || !orderId || !idempotencyKey || !orderCode) return null;
 
   const paymentMethod =
     record.paymentMethod === "on_pickup" || record.paymentMethod === "manual_transfer"
       ? record.paymentMethod
       : "";
-  const contactChannels = normalizeContactChannels(
-    record.contactChannels,
-    record.contactChannel,
-  );
+  const contactChannels = normalizeContactChannels(record.contactChannels, record.contactChannel);
   const contactChannel = contactChannels[0] ?? "";
   const createdAt =
     typeof record.createdAt === "string" && Number.isFinite(Date.parse(record.createdAt))
       ? new Date(record.createdAt).toISOString()
       : undefined;
+  const status =
+    typeof record.status === "string" ? normalizeGuestOrderStatus(record.status) ?? undefined : undefined;
+  const terminalAt =
+    typeof record.terminalAt === "string" && Number.isFinite(Date.parse(record.terminalAt))
+      ? new Date(record.terminalAt).toISOString()
+      : undefined;
 
-  const payload: GuestOrderSessionRecord = {
+  return {
     slug,
     orderId,
     idempotencyKey,
@@ -83,76 +267,9 @@ export function saveGuestOrderSession(record: GuestOrderSessionRecord) {
     contactChannel,
     contactChannels,
     ...(createdAt ? { createdAt } : {}),
+    ...(status ? { status } : {}),
+    ...(terminalAt ? { terminalAt } : {}),
   };
-
-  try {
-    window.sessionStorage.setItem(guestOrderSessionKey(slug, orderId), JSON.stringify(payload));
-    window.sessionStorage.setItem(guestOrderLatestSessionKey(slug), orderId);
-  } catch {
-    // Quota / private mode — status restore is best-effort.
-  }
-}
-
-export function loadLatestGuestOrderSession(slug: string): GuestOrderSessionRecord | null {
-  if (typeof window === "undefined") return null;
-  const normalizedSlug = slug.trim().toLowerCase();
-  if (!normalizedSlug) return null;
-
-  try {
-    const latestOrderId = window.sessionStorage.getItem(guestOrderLatestSessionKey(normalizedSlug));
-    if (!latestOrderId) return null;
-    return loadGuestOrderSession(normalizedSlug, latestOrderId);
-  } catch {
-    return null;
-  }
-}
-
-export function loadGuestOrderSession(slug: string, orderId: string): GuestOrderSessionRecord | null {
-  if (typeof window === "undefined") return null;
-  const normalizedSlug = slug.trim().toLowerCase();
-  const normalizedOrderId = orderId.trim().toLowerCase();
-  if (!normalizedSlug || !normalizedOrderId) return null;
-
-  try {
-    const raw = window.sessionStorage.getItem(guestOrderSessionKey(normalizedSlug, normalizedOrderId));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<GuestOrderSessionRecord>;
-    if (
-      typeof parsed.slug !== "string" ||
-      typeof parsed.orderId !== "string" ||
-      typeof parsed.idempotencyKey !== "string" ||
-      typeof parsed.orderCode !== "string"
-    ) {
-      return null;
-    }
-    if (parsed.slug.trim().toLowerCase() !== normalizedSlug) return null;
-    if (parsed.orderId.trim().toLowerCase() !== normalizedOrderId) return null;
-    const paymentMethod =
-      parsed.paymentMethod === "on_pickup" || parsed.paymentMethod === "manual_transfer"
-        ? parsed.paymentMethod
-        : "";
-    const contactChannels = normalizeContactChannels(
-      parsed.contactChannels,
-      parsed.contactChannel,
-    );
-    const contactChannel = contactChannels[0] ?? "";
-    const createdAt =
-      typeof parsed.createdAt === "string" && Number.isFinite(Date.parse(parsed.createdAt))
-        ? new Date(parsed.createdAt).toISOString()
-        : undefined;
-    return {
-      slug: normalizedSlug,
-      orderId: normalizedOrderId,
-      idempotencyKey: parsed.idempotencyKey.trim().toLowerCase(),
-      orderCode: parsed.orderCode.trim(),
-      paymentMethod,
-      contactChannel,
-      contactChannels,
-      ...(createdAt ? { createdAt } : {}),
-    };
-  } catch {
-    return null;
-  }
 }
 
 function normalizeContactChannels(
@@ -173,18 +290,79 @@ function normalizeContactChannels(
   return list;
 }
 
-export function clearGuestOrderSession(slug: string, orderId: string) {
-  if (typeof window === "undefined") return;
-  const normalizedSlug = slug.trim().toLowerCase();
-  const normalizedOrderId = orderId.trim().toLowerCase();
-  if (!normalizedSlug || !normalizedOrderId) return;
+function readLatestOrderId(slug: string): string | null {
+  const key = guestOrderLatestSessionKey(slug);
+  const raw = readDurable(key);
+  if (!raw) return null;
+  const orderId = raw.trim().toLowerCase();
+  return orderId || null;
+}
+
+/** Prefer localStorage; migrate from sessionStorage when found. */
+function readDurable(key: string): string | null {
+  try {
+    const local = window.localStorage.getItem(key);
+    if (local != null) {
+      try {
+        window.sessionStorage.removeItem(key);
+      } catch {
+        // ignore
+      }
+      return local;
+    }
+  } catch {
+    // fall through to session
+  }
 
   try {
-    window.sessionStorage.removeItem(guestOrderSessionKey(normalizedSlug, normalizedOrderId));
-    const latest = window.sessionStorage.getItem(guestOrderLatestSessionKey(normalizedSlug));
-    if (latest && latest.toLowerCase() === normalizedOrderId) {
-      window.sessionStorage.removeItem(guestOrderLatestSessionKey(normalizedSlug));
+    const session = window.sessionStorage.getItem(key);
+    if (session == null) return null;
+    try {
+      window.localStorage.setItem(key, session);
+      window.sessionStorage.removeItem(key);
+    } catch {
+      // Keep using session value if local write fails (private mode).
     }
+    return session;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Write local first; on failure fall back to sessionStorage.
+ * Only drop the session copy after a successful local write.
+ * Returns false if both stores reject the write.
+ */
+function writeDurable(key: string, value: string): boolean {
+  try {
+    window.localStorage.setItem(key, value);
+    try {
+      window.sessionStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
+    return true;
+  } catch {
+    // quota / disabled / private mode
+  }
+
+  try {
+    window.sessionStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function removeDurable(key: string) {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+  try {
+    window.sessionStorage.removeItem(key);
   } catch {
     // ignore
   }

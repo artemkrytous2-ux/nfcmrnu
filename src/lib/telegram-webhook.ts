@@ -20,6 +20,7 @@ import {
   buildOrderInlineKeyboard,
   parseTelegramCashierCallback,
 } from "@/lib/telegram-order-keyboards";
+import { notifyGuestOrderReady } from "@/lib/guest-order-push";
 
 const START_RE = new RegExp(`^/start(?:@${TELEGRAM_LINK_BOT})?(?:\\s+(\\S+))?\\s*$`);
 
@@ -212,6 +213,12 @@ async function handleCashierCallback(admin: SupabaseClient, callback: CallbackQu
   await answerTelegramCallbackQuery(callback.id, {
     text: successCallbackText(parsed.action, result.replay),
   });
+
+  // Guest Web Push when order is done. Replay is safe: per-device ready_notified_at
+  // skips already-delivered endpoints and retries only undelivered ones.
+  if (parsed.action === "rdy" && result.ok && result.orderStatus.trim().toLowerCase() === "done") {
+    void notifyGuestOrderReady(result.orderId).catch(() => {});
+  }
 }
 
 async function resolveNextKeyboard(admin: SupabaseClient, result: Extract<CashierActionResult, { ok: true }>) {

@@ -30,15 +30,18 @@ import {
 import {
   clearGuestOrderSession,
   guestOrderStatusLabel,
+  loadGuestOrderSession,
   loadLatestGuestOrderSession,
   normalizeGuestOrderStatus,
   saveGuestOrderSession,
+  updateGuestOrderSessionStatus,
   type GuestOrderStatus,
 } from "@/lib/guest-order-session";
 import {
-  computeCancelAvailableUntil,
-  guestCancelRemainingMs,
-} from "@/lib/guest-cancel-window";
+  fetchVapidPublicKey,
+  guestPushSupported,
+  subscribeGuestOrderPush,
+} from "@/lib/guest-order-push-client";
 
 const STATUS_POLL_MS = 4000;
 
@@ -65,8 +68,6 @@ type PlacedOrderInfo = {
   contactChannels: OrderChannel[];
   /** ISO from server; hint after reload until status poll. */
   createdAt: string | null;
-  /** ISO server deadline (created_at + 30s). Authoritative for UI timer. */
-  cancelAvailableUntil: string | null;
 };
 
 export function OrderCart({
@@ -118,19 +119,20 @@ export function OrderCart({
   );
   const [barHidden, setBarHidden] = useState(false);
   const [copyNotice, setCopyNotice] = useState("");
-  const [cancelPending, setCancelPending] = useState(false);
-  const [cancelNotice, setCancelNotice] = useState("");
-  /** Tick for cancel countdown display (server deadline is source of truth). */
-  const [cancelClockMs, setCancelClockMs] = useState(0);
+  /** Ready-push opt-in — never request permission until guest taps the button. */
+  const [vapidPublicKey, setVapidPublicKey] = useState<string | null>(null);
+  const [pushPending, setPushPending] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushError, setPushError] = useState("");
   /** True once guest engages checkout (form ticket / focus) — defers transfer fetch. */
   const [checkoutActive, setCheckoutActive] = useState(false);
   const idempotencyKeyRef = useRef<string | null>(null);
   const statusInFlightRef = useRef(false);
-  const cancelInFlightRef = useRef(false);
   const placedRef = useRef<PlacedOrderInfo | null>(null);
   const formOpenedAtRef = useRef<number | null>(null);
   const formOpenedSigRef = useRef("");
   const formTicketInFlightRef = useRef(false);
+  const pushPrefetchOrderIdRef = useRef<string | null>(null);
 
   if (paymentOptionsSeed !== venuePaymentSeed) {
     setPaymentOptionsSeed(venuePaymentSeed);
@@ -167,34 +169,54 @@ export function OrderCart({
     placedRef.current = placed;
   }, [placed]);
 
+  const placedOrderId = placed?.orderId;
+  const placedStatus = placed?.status;
+
+  // Prefetch VAPID only after an order is placed — never on first page open.
+  useEffect(() => {
+    if (!placedOrderId || placedStatus === "done" || placedStatus === "cancelled") {
+      pushPrefetchOrderIdRef.current = null;
+      return;
+    }
+    if (!guestPushSupported()) return;
+
+    let cancelled = false;
+    pushPrefetchOrderIdRef.current = placedOrderId;
+
+    void fetchVapidPublicKey().then((key) => {
+      if (cancelled || pushPrefetchOrderIdRef.current !== placedOrderId) return;
+      setVapidPublicKey(key);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [placedOrderId, placedStatus]);
+
+  const pushPermissionDenied =
+    typeof Notification !== "undefined" && Notification.permission === "denied";
+  const showPushOptIn = Boolean(
+    placed &&
+      placed.status !== "done" &&
+      placed.status !== "cancelled" &&
+      guestPushSupported() &&
+      !pushPermissionDenied &&
+      vapidPublicKey &&
+      !pushSubscribed,
+  );
+  const showPushSubscribed = Boolean(
+    placed &&
+      placed.status !== "done" &&
+      placed.status !== "cancelled" &&
+      pushSubscribed,
+  );
+
   const placedTransfer =
     placed?.paymentMethod === "manual_transfer"
       ? placed.transfer ?? publicTransfer
       : null;
 
   const statusTerminal = placed?.status === "done" || placed?.status === "cancelled";
-  // cancelClockMs stays 0 until mount effect — avoid prerender Date.now() and false "open" window.
-  const cancelRemainingMs =
-    cancelClockMs > 0
-      ? guestCancelRemainingMs(placed?.cancelAvailableUntil, cancelClockMs)
-      : 0;
-  const showGuestCancel =
-    Boolean(placed) &&
-    placed?.status === "new" &&
-    placed?.paymentStatus !== "paid" &&
-    cancelRemainingMs > 0 &&
-    !statusTerminal;
-
-  useEffect(() => {
-    if (!placed || statusTerminal || placed.status !== "new") return;
-    const tick = () => setCancelClockMs(Date.now());
-    const startId = window.setTimeout(tick, 0);
-    const id = window.setInterval(tick, 250);
-    return () => {
-      window.clearTimeout(startId);
-      window.clearInterval(id);
-    };
-  }, [placed?.orderId, placed?.status, statusTerminal]);
 
   useEffect(() => {
     if (!placed || statusTerminal) return;
@@ -227,11 +249,16 @@ export function OrderCart({
               paymentStatus?: string | null;
               transfer?: PublicTransferDetails | null;
               createdAt?: string | null;
-              cancelAvailableUntil?: string | null;
             }
           | null;
         if (cancelled) return;
+        if (response.status === 404) {
+          clearGuestOrderSession(slug, current.orderId);
+          setPlaced(null);
+          return;
+        }
         if (!response.ok || !payload || payload.ok !== true || typeof payload.status !== "string") {
+          // Network / 5xx / malformed — keep local session and last known UI status.
           return;
         }
         const next = normalizeGuestOrderStatus(payload.status);
@@ -248,13 +275,10 @@ export function OrderCart({
           typeof payload.createdAt === "string" && Number.isFinite(Date.parse(payload.createdAt))
             ? new Date(payload.createdAt).toISOString()
             : undefined;
-        const nextCancelUntil =
-          typeof payload.cancelAvailableUntil === "string" &&
-          Number.isFinite(Date.parse(payload.cancelAvailableUntil))
-            ? new Date(payload.cancelAvailableUntil).toISOString()
-            : nextCreatedAt
-              ? computeCancelAvailableUntil(nextCreatedAt)
-              : undefined;
+        updateGuestOrderSessionStatus(slug, current.orderId, {
+          status: next,
+          createdAt: nextCreatedAt ?? null,
+        });
         setPlaced((prev) =>
           prev
             ? {
@@ -264,7 +288,6 @@ export function OrderCart({
                 ...(nextPaymentStatus !== undefined ? { paymentStatus: nextPaymentStatus } : {}),
                 ...(nextTransfer !== undefined ? { transfer: nextTransfer } : {}),
                 ...(nextCreatedAt !== undefined ? { createdAt: nextCreatedAt } : {}),
-                ...(nextCancelUntil !== undefined ? { cancelAvailableUntil: nextCancelUntil } : {}),
               }
             : prev,
         );
@@ -535,7 +558,6 @@ export function OrderCart({
             channel?: OrderChannel;
             items?: { name: string; unitPrice: number; quantity: number }[];
             createdAt?: string | null;
-            cancelAvailableUntil?: string | null;
           }
         | null;
 
@@ -606,21 +628,20 @@ export function OrderCart({
         typeof payload.createdAt === "string" && Number.isFinite(Date.parse(payload.createdAt))
           ? new Date(payload.createdAt).toISOString()
           : null;
-      const cancelAvailableUntil =
-        typeof payload.cancelAvailableUntil === "string" &&
-        Number.isFinite(Date.parse(payload.cancelAvailableUntil))
-          ? new Date(payload.cancelAvailableUntil).toISOString()
-          : computeCancelAvailableUntil(createdAt);
-      saveGuestOrderSession({
-        slug,
-        orderId,
-        idempotencyKey: usedIdempotencyKey,
-        orderCode: payload.orderCode,
-        paymentMethod: placedPaymentMethod,
-        contactChannel: contactChannels[0] ?? "",
-        contactChannels,
-        ...(createdAt ? { createdAt } : {}),
-      });
+      saveGuestOrderSession(
+        {
+          slug,
+          orderId,
+          idempotencyKey: usedIdempotencyKey,
+          orderCode: payload.orderCode,
+          paymentMethod: placedPaymentMethod,
+          contactChannel: contactChannels[0] ?? "",
+          contactChannels,
+          status: "new",
+          ...(createdAt ? { createdAt } : {}),
+        },
+        { setAsLatest: true },
+      );
 
       // Мессенджер не открываем автоматически — клиент остаётся на странице меню.
       // Связь с кассиром — отдельными кнопками по включённым каналам владельца.
@@ -641,113 +662,17 @@ export function OrderCart({
         contactChannel: contactChannels[0] ?? null,
         contactChannels,
         createdAt,
-        cancelAvailableUntil,
       });
       setCopyNotice("");
-      setCancelNotice("");
-      setCancelPending(false);
-      cancelInFlightRef.current = false;
-      setCancelClockMs(Date.now());
+      setPushPending(false);
+      setPushSubscribed(false);
+      setPushError("");
       setConfirmOpen(false);
       onClear();
     } catch {
       setError("Нет связи с сервером. Проверьте интернет и нажмите ещё раз — заказ не продублируется.");
     } finally {
       setPending(false);
-    }
-  };
-
-  const cancelPlacedOrder = async () => {
-    const current = placedRef.current;
-    if (!current || cancelInFlightRef.current || cancelPending) return;
-    if (current.status !== "new") return;
-    if (current.paymentStatus === "paid") return;
-    if (guestCancelRemainingMs(current.cancelAvailableUntil) <= 0) return;
-
-    cancelInFlightRef.current = true;
-    setCancelPending(true);
-    setCancelNotice("");
-
-    try {
-      const response = await fetch(
-        `/api/m/${encodeURIComponent(slug)}/orders/${encodeURIComponent(current.orderId)}/cancel`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ idempotencyKey: current.idempotencyKey }),
-          cache: "no-store",
-        },
-      );
-      const payload = (await response.json().catch(() => null)) as
-        | {
-            ok?: boolean;
-            message?: string;
-            status?: string;
-            createdAt?: string | null;
-            cancelAvailableUntil?: string | null;
-          }
-        | null;
-
-      if (response.ok && payload?.ok === true) {
-        const nextStatus = normalizeGuestOrderStatus(payload.status ?? "cancelled") ?? "cancelled";
-        const nextCreatedAt =
-          typeof payload.createdAt === "string" && Number.isFinite(Date.parse(payload.createdAt))
-            ? new Date(payload.createdAt).toISOString()
-            : current.createdAt;
-        const nextUntil =
-          typeof payload.cancelAvailableUntil === "string" &&
-          Number.isFinite(Date.parse(payload.cancelAvailableUntil))
-            ? new Date(payload.cancelAvailableUntil).toISOString()
-            : current.cancelAvailableUntil;
-        setPlaced((prev) =>
-          prev
-            ? {
-                ...prev,
-                status: nextStatus,
-                createdAt: nextCreatedAt,
-                cancelAvailableUntil: nextUntil,
-                paymentStatus:
-                  prev.paymentStatus && prev.paymentStatus !== "paid" ? "cancelled" : prev.paymentStatus,
-              }
-            : prev,
-        );
-        setCancelNotice("");
-        return;
-      }
-
-      const serverStatus =
-        typeof payload?.status === "string" ? normalizeGuestOrderStatus(payload.status) : null;
-      if (serverStatus) {
-        setPlaced((prev) => (prev ? { ...prev, status: serverStatus } : prev));
-      }
-      const nextCreatedAt =
-        typeof payload?.createdAt === "string" && Number.isFinite(Date.parse(payload.createdAt))
-          ? new Date(payload.createdAt).toISOString()
-          : undefined;
-      const nextUntil =
-        typeof payload?.cancelAvailableUntil === "string" &&
-        Number.isFinite(Date.parse(payload.cancelAvailableUntil))
-          ? new Date(payload.cancelAvailableUntil).toISOString()
-          : nextCreatedAt
-            ? computeCancelAvailableUntil(nextCreatedAt)
-            : undefined;
-      if (nextCreatedAt !== undefined || nextUntil !== undefined) {
-        setPlaced((prev) =>
-          prev
-            ? {
-                ...prev,
-                ...(nextCreatedAt !== undefined ? { createdAt: nextCreatedAt } : {}),
-                ...(nextUntil !== undefined ? { cancelAvailableUntil: nextUntil } : {}),
-              }
-            : prev,
-        );
-      }
-      setCancelNotice(payload?.message?.trim() || "Не удалось отменить заказ.");
-    } catch {
-      setCancelNotice("Нет связи с сервером. Попробуйте ещё раз.");
-    } finally {
-      cancelInFlightRef.current = false;
-      setCancelPending(false);
     }
   };
 
@@ -919,26 +844,6 @@ export function OrderCart({
                 Заказ отменён
               </p>
             ) : null}
-            {showGuestCancel ? (
-              <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-                <button
-                  type="button"
-                  disabled={cancelPending}
-                  onClick={() => void cancelPlacedOrder()}
-                  className="h-11 rounded-full border border-line px-4 text-sm font-medium text-foreground disabled:opacity-60"
-                >
-                  {cancelPending ? "Отменяем…" : "Отменить заказ"}
-                </button>
-                <p className="text-sm text-muted" aria-live="polite">
-                  Осталось {Math.max(1, Math.ceil(cancelRemainingMs / 1000))} с
-                </p>
-              </div>
-            ) : null}
-            {cancelNotice ? (
-              <p className="menu-danger mt-3 text-sm" role="status">
-                {cancelNotice}
-              </p>
-            ) : null}
             <GuestPaymentStatusBlock
               paymentMethod={placed.paymentMethod}
               paymentStatus={placed.paymentStatus}
@@ -974,13 +879,62 @@ export function OrderCart({
                 }
               }}
             />
-            <p className="mt-4 text-sm leading-6 text-muted">
-              {placed.message
-                ? "Заказ уже в системе заведения. При желании скопируйте текст ниже."
-                : "Заказ уже в системе заведения."}
-            </p>
-            {placed.message ? (
-              <pre className="mt-4 whitespace-pre-wrap font-sans text-sm leading-6">{placed.message}</pre>
+            <div className="mt-4">
+              <p className="text-[17px] font-semibold leading-6 text-foreground">Заказ принят!</p>
+              <p className="mt-1.5 text-sm leading-6 text-muted">
+                Заказ уже передан заведению. Следите за его статусом здесь.
+              </p>
+            </div>
+            {showPushSubscribed ? (
+              <div className="mt-4 rounded-2xl border border-line bg-card/70 p-3 sm:p-4">
+                <p className="text-sm leading-6 text-foreground" role="status">
+                  Уведомление о готовности включено.
+                </p>
+              </div>
+            ) : null}
+            {showPushOptIn ? (
+              <div className="mt-4 rounded-2xl border border-line bg-card/70 p-3 sm:p-4">
+                <p className="text-sm font-medium text-foreground">Сообщить, когда заказ будет готов?</p>
+                <p className="mt-1.5 text-sm leading-6 text-muted">
+                  Мы отправим push на это устройство: «ВАШ ЗАКАЗ ГОТОВ». Заказ и статус работают и без
+                  уведомлений.
+                </p>
+                <button
+                  type="button"
+                  disabled={pushPending || !vapidPublicKey}
+                  onClick={() => {
+                    if (!vapidPublicKey || pushPending) return;
+                    setPushError("");
+                    setPushPending(true);
+                    void subscribeGuestOrderPush({
+                      slug,
+                      orderId: placed.orderId,
+                      idempotencyKey: placed.idempotencyKey,
+                      vapidPublicKey,
+                    }).then((result) => {
+                      setPushPending(false);
+                      if (result.ok) {
+                        setPushSubscribed(true);
+                        setPushError("");
+                        return;
+                      }
+                      if (result.denied) {
+                        setPushError("");
+                        return;
+                      }
+                      setPushError(result.message);
+                    });
+                  }}
+                  className="menu-on-accent mt-3 flex h-11 w-full items-center justify-center rounded-full bg-accent px-4 text-sm font-semibold disabled:opacity-60 sm:w-auto"
+                >
+                  {pushPending ? "Подключаем…" : "Включить уведомление о готовности"}
+                </button>
+                {pushError ? (
+                  <p className="menu-danger mt-2 text-sm" role="status">
+                    {pushError}
+                  </p>
+                ) : null}
+              </div>
             ) : null}
             <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               {placed.message ? (
@@ -989,7 +943,7 @@ export function OrderCart({
                   onClick={() => void navigator.clipboard.writeText(placed.message)}
                   className="h-11 rounded-full border border-line px-4 text-sm"
                 >
-                  Скопировать текст заказа
+                  Скопировать заказ
                 </button>
               ) : null}
               <button
@@ -999,10 +953,12 @@ export function OrderCart({
                   idempotencyKeyRef.current = null;
                   formOpenedAtRef.current = null;
                   formOpenedSigRef.current = "";
+                  pushPrefetchOrderIdRef.current = null;
                   setPlaced(null);
-                  setCancelNotice("");
-                  setCancelPending(false);
-                  cancelInFlightRef.current = false;
+                  setPushPending(false);
+                  setPushSubscribed(false);
+                  setPushError("");
+                  setVapidPublicKey(null);
                   setComment("");
                   setWebsite("");
                   setError("");
@@ -1155,12 +1111,31 @@ export function AddDishButton({
   return <Quantity value={quantity} onChange={onChange} />;
 }
 
+function readOrderIdFromLocation(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const value = new URLSearchParams(window.location.search).get("order");
+    if (!value) return null;
+    const orderId = value.trim().toLowerCase();
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId)
+      ? orderId
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function placedFromSession(
   slug: string,
   venue: Venue,
 ): PlacedOrderInfo | null {
-  const stored = loadLatestGuestOrderSession(slug);
+  const deepLinkOrderId = readOrderIdFromLocation();
+  // Strict deep-link: never fall back to another (latest) order for ?order=.
+  const stored = deepLinkOrderId
+    ? loadGuestOrderSession(slug, deepLinkOrderId)
+    : loadLatestGuestOrderSession(slug);
   if (!stored) return null;
+  if (deepLinkOrderId && stored.orderId !== deepLinkOrderId) return null;
   const paymentMethod =
     stored.paymentMethod === "on_pickup" || stored.paymentMethod === "manual_transfer"
       ? stored.paymentMethod
@@ -1172,6 +1147,10 @@ function placedFromSession(
         ? [stored.contactChannel]
         : resolveOwnerCashierContactChannels(venue.channels, venue.orderEnabled !== false);
   const createdAt = stored.createdAt ?? null;
+  const status =
+    stored.status && normalizeGuestOrderStatus(stored.status)
+      ? stored.status
+      : "new";
   return {
     orderId: stored.orderId,
     idempotencyKey: stored.idempotencyKey,
@@ -1179,15 +1158,13 @@ function placedFromSession(
     message: "",
     channel: contactChannels[0] === "max" ? "max" : contactChannels[0] === "telegram" ? "telegram" : "none",
     orderPhone: venue.orderPhone,
-    status: "new",
+    status,
     paymentMethod,
     paymentStatus: paymentMethod ? "pending" : null,
     transfer: null,
     contactChannel: contactChannels[0] ?? null,
     contactChannels,
     createdAt,
-    // Hint only until status poll returns authoritative cancelAvailableUntil.
-    cancelAvailableUntil: computeCancelAvailableUntil(createdAt),
   };
 }
 
@@ -1211,7 +1188,8 @@ function GuestPaymentStatusBlock({
   if (!paymentMethod) return null;
 
   const paid = (paymentStatus ?? "").trim().toLowerCase() === "paid";
-  const methodLabel = guestPaymentMethodLabel[paymentMethod];
+  const methodLabel =
+    paymentMethod === "on_pickup" ? "При получении" : guestPaymentMethodLabel[paymentMethod];
   const hasTransferBody = Boolean(
     transfer && (transfer.account || transfer.bank || transfer.recipientName || transfer.instructions),
   );
@@ -1303,7 +1281,8 @@ function GuestPaymentStatusBlock({
         </>
       ) : (
         <p className="mt-3 text-sm leading-6 text-muted">
-          Оплата при получении. Статус оплаты не меняется автоматически — заказ готовится независимо.
+          Вы оплатите заказ, когда будете его забирать или получать. Мы начнём готовить его сразу после
+          оформления.
         </p>
       )}
     </div>
@@ -1393,7 +1372,7 @@ function CashierContactBlock({
 }
 
 const STATUS_STEPS = [
-  { id: "new" as const, label: "Заказ отправлен" },
+  { id: "new" as const, label: "Отправлен" },
   { id: "accepted" as const, label: "Готовится" },
   { id: "done" as const, label: "Готов" },
 ];

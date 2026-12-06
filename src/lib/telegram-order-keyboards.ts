@@ -39,8 +39,12 @@ export function parseTelegramCashierCallback(
  * Inline buttons from authoritative order/payment state (never from client payload).
  * - new + manual_transfer unpaid → Оплачено + Принять
  * - new otherwise → Принять
- * - accepted → Готов
+ * - accepted + manual_transfer unpaid → Оплачено + Готов
+ * - accepted otherwise → Готов
  * - done/cancelled → none
+ *
+ * «Оплачено» зависит только от method/paymentStatus, не от order status new —
+ * принятие заказа не должно скрывать подтверждение перевода.
  */
 export function buildOrderInlineKeyboard(
   orderId: string,
@@ -49,20 +53,26 @@ export function buildOrderInlineKeyboard(
   const status = state.orderStatus.trim().toLowerCase();
   if (status === "done" || status === "cancelled") return null;
 
+  const method = (state.paymentMethod ?? "").trim().toLowerCase();
+  const paymentStatus = (state.paymentStatus ?? "").trim().toLowerCase();
+  const showPaid = method === "manual_transfer" && paymentStatus !== "paid";
+
   if (status === "accepted") {
-    return {
-      inline_keyboard: [
-        [{ text: "Готов", callback_data: encodeTelegramCashierCallback("rdy", orderId) }],
-      ],
-    };
+    const row: { text: string; callback_data: string }[] = [];
+    if (showPaid) {
+      row.push({
+        text: "Оплачено",
+        callback_data: encodeTelegramCashierCallback("pay", orderId),
+      });
+    }
+    row.push({
+      text: "Готов",
+      callback_data: encodeTelegramCashierCallback("rdy", orderId),
+    });
+    return { inline_keyboard: [row] };
   }
 
   if (status !== "new") return null;
-
-  const method = (state.paymentMethod ?? "").trim().toLowerCase();
-  const paymentStatus = (state.paymentStatus ?? "").trim().toLowerCase();
-  const showPaid =
-    method === "manual_transfer" && paymentStatus !== "paid";
 
   const row: { text: string; callback_data: string }[] = [];
   if (showPaid) {

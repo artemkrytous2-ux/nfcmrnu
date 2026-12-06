@@ -219,8 +219,7 @@ async function resolveNextKeyboard(admin: SupabaseClient, result: Extract<Cashie
   let paymentMethod: string | null = null;
   let paymentStatus: string | null = result.paymentStatus ?? null;
 
-  // After accept/ready, payment method still needed for keyboard rules on `new` only;
-  // for accepted/done we mostly need orderStatus. Reload payment for accuracy after "pay".
+  // Reload payment after every action: accepted + unpaid manual_transfer still shows «Оплачено».
   const { data, error } = await admin
     .from("order_payments")
     .select("method, status")

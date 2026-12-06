@@ -25,14 +25,6 @@ export type SaveGuestOrderPushResult =
   | { ok: true }
   | { ok: false; status: number; message: string };
 
-export type ProcessReadyPushRetriesResult = {
-  scanned: number;
-  delivered: number;
-  failed: number;
-  gone: number;
-  skipped: number;
-};
-
 type SubscriptionRow = {
   id: string;
   endpoint: string;
@@ -182,62 +174,6 @@ export async function notifyGuestOrderReady(orderIdRaw: string): Promise<void> {
   if ((order.status ?? "").trim().toLowerCase() !== "done") return;
 
   await deliverGuestOrderReadyPushes(admin, orderId, { forceSchedule: true });
-}
-
-/**
- * Cron/backup worker: due undelivered subscriptions for orders in status=done.
- * Auth is enforced by the internal route (cron secret).
- */
-export async function processGuestOrderReadyPushRetries(
-  admin: SupabaseClient,
-  options?: { limit?: number },
-): Promise<ProcessReadyPushRetriesResult> {
-  const empty: ProcessReadyPushRetriesResult = {
-    scanned: 0,
-    delivered: 0,
-    failed: 0,
-    gone: 0,
-    skipped: 0,
-  };
-  if (!isWebPushConfigured()) return empty;
-
-  const limit = clampInt(options?.limit, 40, 1, 100);
-  const { data, error } = await admin.rpc("list_due_guest_order_ready_push", {
-    p_limit: limit,
-    p_max_attempts: MAX_DELIVER_ATTEMPTS,
-  });
-
-  if (error || !data) return empty;
-
-  const rows = Array.isArray(data) ? data : [data];
-  const vapid = getWebPushVapidConfig();
-  if (!vapid) return empty;
-  webpush.setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
-
-  const result = { ...empty, scanned: rows.length };
-
-  for (const raw of rows) {
-    if (!raw || typeof raw !== "object") {
-      result.skipped += 1;
-      continue;
-    }
-    const subscriptionId =
-      typeof (raw as { subscription_id?: unknown }).subscription_id === "string"
-        ? (raw as { subscription_id: string }).subscription_id
-        : "";
-    if (!subscriptionId) {
-      result.skipped += 1;
-      continue;
-    }
-
-    const outcome = await deliverToSubscriptionId(admin, subscriptionId);
-    if (outcome === "delivered") result.delivered += 1;
-    else if (outcome === "gone") result.gone += 1;
-    else if (outcome === "failed") result.failed += 1;
-    else result.skipped += 1;
-  }
-
-  return result;
 }
 
 async function upsertSubscriptionByEndpoint(
@@ -637,11 +573,6 @@ function readPushStatusCode(error: unknown): number {
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function clampInt(value: number | undefined, fallback: number, min: number, max: number) {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.max(min, Math.min(max, Math.floor(value)));
 }
 
 function isValidPushEndpoint(endpoint: string) {

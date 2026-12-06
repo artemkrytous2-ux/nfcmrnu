@@ -5,6 +5,9 @@
 
 export type GuestPushUiState = "unavailable" | "prompt" | "pending" | "subscribed" | "denied";
 
+const DEVICE_OPTED_IN_KEY = "nfcmenu:guest-push-device-ok";
+const ORDER_DISMISS_PREFIX = "nfcmenu:guest-push-dismiss:";
+
 export function guestPushSupported(): boolean {
   if (typeof window === "undefined") return false;
   return (
@@ -12,6 +15,71 @@ export function guestPushSupported(): boolean {
     "PushManager" in window &&
     "Notification" in window
   );
+}
+
+export function getNotificationPermission(): NotificationPermission | "unsupported" {
+  if (typeof window === "undefined" || typeof Notification === "undefined") {
+    return "unsupported";
+  }
+  return Notification.permission;
+}
+
+/** Rough iOS / iPadOS detection for install / settings copy (not for security). */
+export function isLikelyIosDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  if (/iPad|iPhone|iPod/i.test(ua)) return true;
+  // iPadOS 13+ may report as Mac with touch.
+  return navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+}
+
+export function isStandaloneDisplayMode(): boolean {
+  if (typeof window === "undefined") return false;
+  const media = window.matchMedia?.("(display-mode: standalone)")?.matches === true;
+  const iosStandalone =
+    "standalone" in navigator &&
+    Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+  return media || iosStandalone;
+}
+
+export function isDeviceGuestPushOptedIn(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(DEVICE_OPTED_IN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function markDeviceGuestPushOptedIn() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(DEVICE_OPTED_IN_KEY, "1");
+  } catch {
+    // ignore quota / private mode
+  }
+}
+
+export function isGuestPushPromptDismissedForOrder(orderId: string): boolean {
+  if (typeof window === "undefined") return false;
+  const id = orderId.trim().toLowerCase();
+  if (!id) return false;
+  try {
+    return window.sessionStorage.getItem(`${ORDER_DISMISS_PREFIX}${id}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function dismissGuestPushPromptForOrder(orderId: string) {
+  if (typeof window === "undefined") return;
+  const id = orderId.trim().toLowerCase();
+  if (!id) return;
+  try {
+    window.sessionStorage.setItem(`${ORDER_DISMISS_PREFIX}${id}`, "1");
+  } catch {
+    // ignore
+  }
 }
 
 export async function fetchVapidPublicKey(): Promise<string | null> {
@@ -28,21 +96,43 @@ export async function fetchVapidPublicKey(): Promise<string | null> {
   }
 }
 
+/**
+ * Create or reuse PushManager subscription and bind it to the order (capability key).
+ * Does not call requestPermission when already granted/denied.
+ */
 export async function subscribeGuestOrderPush(input: {
   slug: string;
   orderId: string;
   idempotencyKey: string;
   vapidPublicKey: string;
+  /** When true, never call requestPermission — only bind if already granted. */
+  silentIfGranted?: boolean;
 }): Promise<{ ok: true } | { ok: false; message: string; denied?: boolean }> {
   if (!guestPushSupported()) {
     return { ok: false, message: "Уведомления на этом устройстве недоступны" };
   }
 
-  const permission = await Notification.requestPermission();
-  if (permission !== "granted") {
+  const current: NotificationPermission = Notification.permission;
+  if (current === "denied") {
     return {
       ok: false,
       denied: true,
+      message: "Уведомления выключены в настройках браузера",
+    };
+  }
+
+  let permission: NotificationPermission = current;
+  if (permission !== "granted") {
+    if (input.silentIfGranted) {
+      return { ok: false, message: "Нет разрешения на уведомления" };
+    }
+    permission = await Notification.requestPermission();
+  }
+
+  if (permission !== "granted") {
+    return {
+      ok: false,
+      denied: permission === "denied",
       message: "Разрешение на уведомления не получено",
     };
   }
@@ -91,6 +181,7 @@ export async function subscribeGuestOrderPush(input: {
     };
   }
 
+  markDeviceGuestPushOptedIn();
   return { ok: true };
 }
 

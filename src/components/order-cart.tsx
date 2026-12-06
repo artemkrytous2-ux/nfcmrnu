@@ -38,8 +38,13 @@ import {
   type GuestOrderStatus,
 } from "@/lib/guest-order-session";
 import {
+  dismissGuestPushPromptForOrder,
   fetchVapidPublicKey,
+  getNotificationPermission,
   guestPushSupported,
+  isGuestPushPromptDismissedForOrder,
+  isLikelyIosDevice,
+  isStandaloneDisplayMode,
   subscribeGuestOrderPush,
 } from "@/lib/guest-order-push-client";
 
@@ -119,11 +124,13 @@ export function OrderCart({
   );
   const [barHidden, setBarHidden] = useState(false);
   const [copyNotice, setCopyNotice] = useState("");
-  /** Ready-push opt-in — never request permission until guest taps the button. */
+  /** Ready-push opt-in — never request permission until guest taps «Подключить». */
   const [vapidPublicKey, setVapidPublicKey] = useState<string | null>(null);
   const [pushPending, setPushPending] = useState(false);
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [pushError, setPushError] = useState("");
+  /** Order id for which guest closed the push sheet (X / «Не сейчас»). */
+  const [pushDismissedOrderId, setPushDismissedOrderId] = useState<string | null>(null);
   /** True once guest engages checkout (form ticket / focus) — defers transfer fetch. */
   const [checkoutActive, setCheckoutActive] = useState(false);
   const idempotencyKeyRef = useRef<string | null>(null);
@@ -133,6 +140,7 @@ export function OrderCart({
   const formOpenedSigRef = useRef("");
   const formTicketInFlightRef = useRef(false);
   const pushPrefetchOrderIdRef = useRef<string | null>(null);
+  const pushSilentBindOrderIdRef = useRef<string | null>(null);
 
   if (paymentOptionsSeed !== venuePaymentSeed) {
     setPaymentOptionsSeed(venuePaymentSeed);
@@ -193,22 +201,86 @@ export function OrderCart({
     };
   }, [placedOrderId, placedStatus]);
 
-  const pushPermissionDenied =
-    typeof Notification !== "undefined" && Notification.permission === "denied";
-  const showPushOptIn = Boolean(
+  // Permission already granted: bind quietly, no sheet.
+  useEffect(() => {
+    if (!placed || !placedOrderId || !vapidPublicKey) return;
+    if (placedStatus === "done" || placedStatus === "cancelled") return;
+    if (!guestPushSupported()) return;
+    if (pushSubscribed) return;
+
+    const permission = getNotificationPermission();
+    // Only silent-bind when browser already granted — never call requestPermission here.
+    if (permission !== "granted") return;
+    if (pushSilentBindOrderIdRef.current === placedOrderId) return;
+
+    let cancelled = false;
+    pushSilentBindOrderIdRef.current = placedOrderId;
+
+    void subscribeGuestOrderPush({
+      slug,
+      orderId: placed.orderId,
+      idempotencyKey: placed.idempotencyKey,
+      vapidPublicKey,
+      silentIfGranted: true,
+    }).then((result) => {
+      if (cancelled) return;
+      if (result.ok) {
+        setPushSubscribed(true);
+        setPushError("");
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    placed,
+    placedOrderId,
+    placedStatus,
+    vapidPublicKey,
+    pushSubscribed,
+    slug,
+  ]);
+
+  const pushPermission = getNotificationPermission();
+  const pushPermissionDenied = pushPermission === "denied";
+  const pushUnsupported = !guestPushSupported();
+  const pushDismissedForActiveOrder = Boolean(
+    placedOrderId &&
+      (pushDismissedOrderId === placedOrderId ||
+        isGuestPushPromptDismissedForOrder(placedOrderId)),
+  );
+  const showPushSheet = Boolean(
     placed &&
       placed.status !== "done" &&
       placed.status !== "cancelled" &&
       guestPushSupported() &&
-      !pushPermissionDenied &&
+      pushPermission === "default" &&
       vapidPublicKey &&
-      !pushSubscribed,
+      !pushSubscribed &&
+      !pushDismissedForActiveOrder,
   );
   const showPushSubscribed = Boolean(
     placed &&
       placed.status !== "done" &&
       placed.status !== "cancelled" &&
       pushSubscribed,
+  );
+  const showPushDeniedHelp = Boolean(
+    placed &&
+      placed.status !== "done" &&
+      placed.status !== "cancelled" &&
+      guestPushSupported() &&
+      pushPermissionDenied &&
+      !pushSubscribed,
+  );
+  const showPushIosInstallHint = Boolean(
+    placed &&
+      placed.status !== "done" &&
+      placed.status !== "cancelled" &&
+      pushUnsupported &&
+      isLikelyIosDevice() &&
+      !isStandaloneDisplayMode(),
   );
 
   const placedTransfer =
@@ -667,6 +739,8 @@ export function OrderCart({
       setPushPending(false);
       setPushSubscribed(false);
       setPushError("");
+      setPushDismissedOrderId(null);
+      pushSilentBindOrderIdRef.current = null;
       setConfirmOpen(false);
       onClear();
     } catch {
@@ -892,48 +966,24 @@ export function OrderCart({
                 </p>
               </div>
             ) : null}
-            {showPushOptIn ? (
+            {showPushDeniedHelp ? (
               <div className="mt-4 rounded-2xl border border-line bg-card/70 p-3 sm:p-4">
-                <p className="text-sm font-medium text-foreground">Сообщить, когда заказ будет готов?</p>
+                <p className="text-sm font-medium text-foreground">Уведомления выключены</p>
                 <p className="mt-1.5 text-sm leading-6 text-muted">
-                  Мы отправим push на это устройство: «ВАШ ЗАКАЗ ГОТОВ». Заказ и статус работают и без
+                  {isLikelyIosDevice()
+                    ? "Разрешите уведомления для этого сайта в Настройки → Уведомления (или в настройках Safari для веб-приложения на экране «Домой»). Заказ и статус работают без push."
+                    : "Разрешите уведомления для этого сайта в настройках браузера. Заказ и статус работают без push."}
+                </p>
+              </div>
+            ) : null}
+            {showPushIosInstallHint ? (
+              <div className="mt-4 rounded-2xl border border-line bg-card/70 p-3 sm:p-4">
+                <p className="text-sm font-medium text-foreground">Push на iPhone</p>
+                <p className="mt-1.5 text-sm leading-6 text-muted">
+                  Чтобы получать уведомления о готовности, добавьте меню на экран «Домой» (Safari → Поделиться → На
+                  экран «Домой») и откройте его оттуда. Нужен iOS 16.4 или новее. Заказ можно отслеживать и без
                   уведомлений.
                 </p>
-                <button
-                  type="button"
-                  disabled={pushPending || !vapidPublicKey}
-                  onClick={() => {
-                    if (!vapidPublicKey || pushPending) return;
-                    setPushError("");
-                    setPushPending(true);
-                    void subscribeGuestOrderPush({
-                      slug,
-                      orderId: placed.orderId,
-                      idempotencyKey: placed.idempotencyKey,
-                      vapidPublicKey,
-                    }).then((result) => {
-                      setPushPending(false);
-                      if (result.ok) {
-                        setPushSubscribed(true);
-                        setPushError("");
-                        return;
-                      }
-                      if (result.denied) {
-                        setPushError("");
-                        return;
-                      }
-                      setPushError(result.message);
-                    });
-                  }}
-                  className="menu-on-accent mt-3 flex h-11 w-full items-center justify-center rounded-full bg-accent px-4 text-sm font-semibold disabled:opacity-60 sm:w-auto"
-                >
-                  {pushPending ? "Подключаем…" : "Включить уведомление о готовности"}
-                </button>
-                {pushError ? (
-                  <p className="menu-danger mt-2 text-sm" role="status">
-                    {pushError}
-                  </p>
-                ) : null}
               </div>
             ) : null}
             <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
@@ -954,10 +1004,12 @@ export function OrderCart({
                   formOpenedAtRef.current = null;
                   formOpenedSigRef.current = "";
                   pushPrefetchOrderIdRef.current = null;
+                  pushSilentBindOrderIdRef.current = null;
                   setPlaced(null);
                   setPushPending(false);
                   setPushSubscribed(false);
                   setPushError("");
+                  setPushDismissedOrderId(null);
                   setVapidPublicKey(null);
                   setComment("");
                   setWebsite("");
@@ -991,6 +1043,109 @@ export function OrderCart({
             </span>
             <span className="text-sm font-semibold">{formatPrice(total)}</span>
           </button>
+        </div>
+      ) : null}
+
+      {showPushSheet && placed ? (
+        <div className="fixed inset-0 z-[45] flex items-end justify-center sm:items-end">
+          <button
+            type="button"
+            aria-label="Закрыть предложение уведомлений"
+            className="absolute inset-0 bg-black/40"
+            disabled={pushPending}
+            onClick={() => {
+              dismissGuestPushPromptForOrder(placed.orderId);
+              setPushDismissedOrderId(placed.orderId);
+              setPushError("");
+            }}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="guest-push-optin-title"
+            className="relative z-10 w-full max-w-[440px] rounded-t-[22px] border border-line bg-background px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:mx-4 sm:mb-4 sm:rounded-[22px]"
+          >
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <h3
+                id="guest-push-optin-title"
+                className="text-[17px] font-semibold leading-6 text-foreground"
+              >
+                Получать уведомления, когда заказ будет готов?
+              </h3>
+              <button
+                type="button"
+                aria-label="Закрыть"
+                disabled={pushPending}
+                onClick={() => {
+                  dismissGuestPushPromptForOrder(placed.orderId);
+                  setPushDismissedOrderId(placed.orderId);
+                  setPushError("");
+                }}
+                className="grid size-9 shrink-0 place-items-center rounded-full border border-line text-lg leading-none text-muted"
+              >
+                ×
+              </button>
+            </div>
+            <p className="text-sm leading-6 text-muted">
+              Мы пришлём push «ВАШ ЗАКАЗ ГОТОВ». Заказ и статус на этой странице работают и без уведомлений.
+            </p>
+            {isLikelyIosDevice() ? (
+              <p className="mt-2 text-xs leading-5 text-muted">
+                На iPhone нужен сайт с экрана «Домой» и iOS 16.4+.
+              </p>
+            ) : null}
+            {pushError ? (
+              <p className="menu-danger mt-3 text-sm" role="status">
+                {pushError}
+              </p>
+            ) : null}
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+              <button
+                type="button"
+                disabled={pushPending || !vapidPublicKey}
+                onClick={() => {
+                  if (!vapidPublicKey || pushPending) return;
+                  setPushError("");
+                  setPushPending(true);
+                  void subscribeGuestOrderPush({
+                    slug,
+                    orderId: placed.orderId,
+                    idempotencyKey: placed.idempotencyKey,
+                    vapidPublicKey,
+                  }).then((result) => {
+                    setPushPending(false);
+                    if (result.ok) {
+                      setPushSubscribed(true);
+                      setPushError("");
+                      setPushDismissedOrderId(placed.orderId);
+                      return;
+                    }
+                    if (result.denied) {
+                      setPushError("");
+                      setPushDismissedOrderId(placed.orderId);
+                      return;
+                    }
+                    setPushError(result.message);
+                  });
+                }}
+                className="menu-on-accent flex h-12 flex-1 items-center justify-center rounded-full bg-accent px-4 text-sm font-semibold disabled:opacity-60"
+              >
+                {pushPending ? "Подключаем…" : "Подключить"}
+              </button>
+              <button
+                type="button"
+                disabled={pushPending}
+                onClick={() => {
+                  dismissGuestPushPromptForOrder(placed.orderId);
+                  setPushDismissedOrderId(placed.orderId);
+                  setPushError("");
+                }}
+                className="flex h-12 flex-1 items-center justify-center rounded-full border border-line px-4 text-sm font-medium text-foreground disabled:opacity-60"
+              >
+                Не сейчас
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
 

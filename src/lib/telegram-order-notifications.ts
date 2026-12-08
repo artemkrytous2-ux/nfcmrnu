@@ -366,6 +366,14 @@ async function loadOrderItems(admin: SupabaseClient, orderId: string): Promise<O
   }));
 }
 
+/**
+ * Leading issue indicator for cashier Telegram copy.
+ * 🟢 only for issued; 🔴 for new / accepted / done (ready but not handed out) / other.
+ */
+export function cashierOrderIssueIndicator(status: string): "🟢" | "🔴" {
+  return status.trim().toLowerCase() === "issued" ? "🟢" : "🔴";
+}
+
 /** Pure formatter for order Telegram text (exported for isolation checks). */
 export function formatOrderMessage(
   order: OrderRow,
@@ -377,6 +385,8 @@ export function formatOrderMessage(
   const code = shortOrderCode(order.id);
   const lines: string[] = [];
   const venue = clip(venueName.trim() || "Заведение", 80);
+  // Indicator must be the first characters of the message (before venue / order #).
+  lines.push(cashierOrderIssueIndicator(order.status));
   lines.push(`🏪 Заведение: ${venue}`);
   lines.push(`NFCMENU · новый заказ #${code}`);
   if (recipientLabel.trim()) lines.push(`Чат: ${clip(recipientLabel.trim(), 80)}`);
@@ -420,6 +430,8 @@ export function formatCancelOrderMessage(
   const code = shortOrderCode(order.id);
   const lines: string[] = [];
   const venue = clip(venueName.trim() || "Заведение", 80);
+  // Cancelled is not issued → red indicator (same rule as non-issued statuses).
+  lines.push(cashierOrderIssueIndicator(order.status));
   lines.push(`🏪 Заведение: ${venue}`);
   lines.push(`❌ Заказ №${code} отменён клиентом`);
   lines.push("");
@@ -432,6 +444,57 @@ export function formatCancelOrderMessage(
   }
   if (items.length > 30) lines.push(`… и ещё ${items.length - 30} поз.`);
   return clip(lines.join("\n"), TELEGRAM_TEXT_MAX);
+}
+
+/**
+ * Rebuild cashier order message body after status changes (acc / rdy / iss).
+ * Uses current DB status so done→issued flips 🔴→🟢 on editMessageText.
+ */
+export async function buildCashierOrderTelegramText(
+  admin: SupabaseClient,
+  orderId: string,
+  options?: { recipientLabel?: string },
+): Promise<string | null> {
+  const id = orderId.trim().toLowerCase();
+  if (!id) return null;
+
+  const { data, error } = await admin
+    .from("orders")
+    .select(
+      "id, business_id, status, pickup, pickup_time, customer_name, customer_phone, comment, channel, total",
+    )
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error || !data || typeof data.id !== "string" || typeof data.total !== "number") {
+    return null;
+  }
+
+  const order: OrderRow = {
+    id: data.id,
+    business_id: String(data.business_id ?? ""),
+    status: String(data.status ?? ""),
+    pickup: String(data.pickup ?? ""),
+    pickup_time: typeof data.pickup_time === "string" ? data.pickup_time : null,
+    customer_name: String(data.customer_name ?? ""),
+    customer_phone: String(data.customer_phone ?? ""),
+    comment: String(data.comment ?? ""),
+    channel: String(data.channel ?? ""),
+    total: data.total,
+  };
+
+  if (!order.business_id) return null;
+
+  const venueName = await loadBusinessName(admin, order.business_id);
+  const payment = await loadLatestPayment(admin, order.id, order.business_id);
+  const items = await loadOrderItems(admin, order.id);
+  return formatOrderMessage(
+    order,
+    items,
+    options?.recipientLabel ?? "",
+    payment,
+    venueName,
+  );
 }
 
 function pickupLabel(pickup: string, pickupTime: string | null) {

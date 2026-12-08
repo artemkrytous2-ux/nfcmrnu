@@ -51,6 +51,7 @@ const items = [
 ];
 
 const cancelText = formatCancelOrderMessage(order, items, "Кафе Альфа");
+assert(cancelText.startsWith("🔴\n"), "cancel starts with red indicator");
 assert(cancelText.includes("🏪 Заведение: Кафе Альфа"), "venue line");
 assert(cancelText.includes("❌ Заказ №"), "cancel header");
 assert(cancelText.includes("отменён клиентом"), "cancel phrase");
@@ -60,7 +61,14 @@ assert(cancelText.includes("Шаурма"), "item name");
 assert(!cancelText.includes(order.id), "no full uuid");
 assert(!cancelText.includes(order.business_id), "no business uuid");
 
-const createText = formatOrderMessage(order, items, "", null, "Кафе Альфа");
+const createText = formatOrderMessage(
+  { ...order, status: "new" },
+  items,
+  "",
+  null,
+  "Кафе Альфа",
+);
+assert(createText.startsWith("🔴\n"), "create starts with red indicator");
 assert(createText.includes("новый заказ"), "create template distinct");
 assert(cancelText !== createText, "cancel ≠ create");
 

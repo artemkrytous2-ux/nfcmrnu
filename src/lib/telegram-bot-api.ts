@@ -72,6 +72,36 @@ export async function editTelegramMessageReplyMarkup(
   });
 }
 
+/**
+ * Replace message text (and optional inline keyboard) after cashier status actions.
+ * Treats Telegram "message is not modified" as success (idempotent replay).
+ */
+export async function editTelegramMessageText(
+  chatId: string,
+  messageId: number,
+  text: string,
+  options?: { replyMarkup?: TelegramReplyMarkup | null },
+): Promise<TelegramApiResult> {
+  const body: Record<string, unknown> = {
+    chat_id: chatId,
+    message_id: messageId,
+    text,
+    disable_web_page_preview: true,
+  };
+  if (options && "replyMarkup" in options) {
+    body.reply_markup = options.replyMarkup ?? { inline_keyboard: [] };
+  }
+  const result = await telegramApi("editMessageText", body);
+  if (
+    !result.ok &&
+    result.description &&
+    /message is not modified/i.test(result.description)
+  ) {
+    return { ok: true };
+  }
+  return result;
+}
+
 async function telegramApi(method: string, body: Record<string, unknown>): Promise<TelegramApiResult> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!token) {

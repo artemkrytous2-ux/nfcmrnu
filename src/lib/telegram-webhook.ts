@@ -10,8 +10,10 @@ import {
 import {
   answerTelegramCallbackQuery,
   editTelegramMessageReplyMarkup,
+  editTelegramMessageText,
   sendTelegramMessage,
 } from "@/lib/telegram-bot-api";
+import { buildCashierOrderTelegramText } from "@/lib/telegram-order-notifications";
 import {
   TELEGRAM_LINK_BOT,
   hashTelegramStartPayload,
@@ -213,7 +215,15 @@ async function handleCashierCallback(admin: SupabaseClient, callback: CallbackQu
   }
 
   const nextMarkup = await resolveNextKeyboard(admin, result);
-  await editTelegramMessageReplyMarkup(callback.chatId, callback.messageId, nextMarkup);
+  // Refresh body so issue indicator tracks status (🔴 → 🟢 on issued).
+  const nextText = await buildCashierOrderTelegramText(admin, result.orderId);
+  if (nextText) {
+    await editTelegramMessageText(callback.chatId, callback.messageId, nextText, {
+      replyMarkup: nextMarkup,
+    });
+  } else {
+    await editTelegramMessageReplyMarkup(callback.chatId, callback.messageId, nextMarkup);
+  }
 
   await answerTelegramCallbackQuery(callback.id, {
     text: successCallbackText(parsed.action, result.replay),

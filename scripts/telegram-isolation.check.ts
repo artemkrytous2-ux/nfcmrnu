@@ -4,7 +4,10 @@
  *
  * Run: npx --yes tsx scripts/telegram-isolation.check.ts
  */
-import { formatOrderMessage } from "../src/lib/telegram-order-notifications";
+import {
+  cashierOrderIssueIndicator,
+  formatOrderMessage,
+} from "../src/lib/telegram-order-notifications";
 
 function assert(cond: unknown, message: string) {
   if (!cond) throw new Error(message);
@@ -28,12 +31,31 @@ const textB = formatOrderMessage(baseOrder, [], "", null, "Бistro Beta");
 
 assert(textA.includes("🏪 Заведение: Кафе Альфа"), "venue A missing");
 assert(textA.includes("NFCMENU · новый заказ #"), "order header missing");
-assert(textA.startsWith("🏪 Заведение:"), "venue must be first line");
+assert(textA.startsWith("🔴\n🏪 Заведение:"), "red indicator then venue first");
 assert(!textA.includes(baseOrder.business_id), "must not leak business uuid");
 assert(/новый заказ #[0-9A-F]{8}/.test(textA), "short order code expected");
 assert(!textA.includes(baseOrder.id), "must not leak full order uuid");
 assert(textB.includes("Бistro Beta"), "venue B missing");
 assert(textA !== textB, "different venues must differ in text");
+
+assert(cashierOrderIssueIndicator("new") === "🔴", "new → red");
+assert(cashierOrderIssueIndicator("accepted") === "🔴", "accepted → red");
+assert(cashierOrderIssueIndicator("done") === "🔴", "done → red (ready, not issued)");
+assert(cashierOrderIssueIndicator("issued") === "🟢", "issued → green");
+assert(cashierOrderIssueIndicator("cancelled") === "🔴", "cancelled → red");
+
+const issuedText = formatOrderMessage(
+  { ...baseOrder, status: "issued" },
+  [],
+  "",
+  null,
+  "Кафе Альфа",
+);
+assert(issuedText.startsWith("🟢\n"), "issued message starts green");
+assert(!issuedText.startsWith("🔴"), "issued is not red");
+
+const doneText = formatOrderMessage({ ...baseOrder, status: "done" }, [], "", null, "Кафе Альфа");
+assert(doneText.startsWith("🔴\n"), "done stays red until issued");
 
 const chatInUse =
   "Этот Telegram уже подключён к другому заведению. Сначала отключите предыдущую привязку";

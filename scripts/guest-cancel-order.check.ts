@@ -71,6 +71,25 @@ const kbCancelled = buildOrderInlineKeyboard(order.id, {
 });
 assert(kbCancelled === null, "cancelled create keyboard must be null");
 
+const kbIssued = buildOrderInlineKeyboard(order.id, {
+  orderStatus: "issued",
+  paymentMethod: "on_pickup",
+  paymentStatus: "pending",
+});
+assert(kbIssued === null, "issued keyboard must be null");
+
+const kbDone = buildOrderInlineKeyboard(order.id, {
+  orderStatus: "done",
+  paymentMethod: "on_pickup",
+  paymentStatus: "pending",
+});
+assert(kbDone !== null, "done must show issued button");
+assert(
+  JSON.stringify(kbDone).includes("Заказ выдан"),
+  "done keyboard label",
+);
+assert(JSON.stringify(kbDone).includes("nfc:iss:"), "done keyboard callback iss");
+
 const kbNew = buildOrderInlineKeyboard(order.id, {
   orderStatus: "new",
   paymentMethod: "on_pickup",

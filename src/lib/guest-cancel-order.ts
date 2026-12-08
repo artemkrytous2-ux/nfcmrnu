@@ -165,7 +165,9 @@ function mapRpcResult(raw: unknown): GuestCancelOrderResult {
         ? "Заказ уже принят в работу."
         : orderStatus === "done"
           ? "Заказ уже готов."
-          : "Заказ больше нельзя отменить.";
+          : orderStatus === "issued"
+            ? "Заказ уже выдан."
+            : "Заказ больше нельзя отменить.";
     return {
       ok: false,
       status: 409,

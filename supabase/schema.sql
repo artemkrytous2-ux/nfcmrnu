@@ -69,7 +69,7 @@ create table public.products (
 create table public.orders (
   id uuid primary key default gen_random_uuid(),
   business_id uuid not null references public.businesses (id) on delete restrict,
-  status text not null default 'new' check (status in ('new', 'accepted', 'done', 'cancelled')),
+  status text not null default 'new' check (status in ('new', 'accepted', 'done', 'issued', 'cancelled')),
   pickup text not null check (pickup in ('now', 'soon', 'time')),
   pickup_time text,
   customer_name text not null check (char_length(trim(customer_name)) between 2 and 80),
@@ -278,7 +278,7 @@ to authenticated
 using (business_id = public.current_business_id())
 with check (
   business_id = public.current_business_id()
-  and status in ('new', 'accepted', 'done', 'cancelled')
+  and status in ('new', 'accepted', 'done', 'issued', 'cancelled')
 );
 
 create policy "Owner reads own order items"

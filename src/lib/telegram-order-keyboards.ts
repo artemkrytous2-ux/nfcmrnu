@@ -3,7 +3,7 @@ import type { TelegramReplyMarkup } from "@/lib/telegram-bot-api";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Compact callback_data ≤ 64 bytes: nfc:<act>:<uuid> */
-export type TelegramCashierCallbackAction = "pay" | "acc" | "rdy";
+export type TelegramCashierCallbackAction = "pay" | "acc" | "rdy" | "iss";
 
 export type OrderKeyboardState = {
   orderStatus: string;
@@ -27,7 +27,7 @@ export function parseTelegramCashierCallback(
   raw: string,
 ): { action: TelegramCashierCallbackAction; orderId: string } | null {
   const value = raw.trim();
-  const match = /^nfc:(pay|acc|rdy):([0-9a-f-]{36})$/i.exec(value);
+  const match = /^nfc:(pay|acc|rdy|iss):([0-9a-f-]{36})$/i.exec(value);
   if (!match) return null;
   const orderId = match[2].toLowerCase();
   if (!UUID_RE.test(orderId)) return null;
@@ -41,7 +41,8 @@ export function parseTelegramCashierCallback(
  * - new otherwise → Принять
  * - accepted + manual_transfer unpaid → Оплачено + Готов
  * - accepted otherwise → Готов
- * - done/cancelled → none
+ * - done → Заказ выдан
+ * - issued/cancelled → none
  *
  * «Оплачено» зависит только от method/paymentStatus, не от order status new —
  * принятие заказа не должно скрывать подтверждение перевода.
@@ -51,11 +52,24 @@ export function buildOrderInlineKeyboard(
   state: OrderKeyboardState,
 ): TelegramReplyMarkup | null {
   const status = state.orderStatus.trim().toLowerCase();
-  if (status === "done" || status === "cancelled") return null;
+  if (status === "issued" || status === "cancelled") return null;
 
   const method = (state.paymentMethod ?? "").trim().toLowerCase();
   const paymentStatus = (state.paymentStatus ?? "").trim().toLowerCase();
   const showPaid = method === "manual_transfer" && paymentStatus !== "paid";
+
+  if (status === "done") {
+    return {
+      inline_keyboard: [
+        [
+          {
+            text: "✅ Заказ выдан",
+            callback_data: encodeTelegramCashierCallback("iss", orderId),
+          },
+        ],
+      ],
+    };
+  }
 
   if (status === "accepted") {
     const row: { text: string; callback_data: string }[] = [];

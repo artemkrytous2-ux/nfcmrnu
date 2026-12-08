@@ -45,12 +45,20 @@ export async function cashierMarkOrderReady(
   return callCashierRpc(admin, "cashier_mark_order_ready", input);
 }
 
+export async function cashierMarkOrderIssued(
+  admin: SupabaseClient,
+  input: CashierActionInput,
+): Promise<CashierActionResult> {
+  return callCashierRpc(admin, "cashier_mark_order_issued", input);
+}
+
 async function callCashierRpc(
   admin: SupabaseClient,
   fn:
     | "cashier_confirm_manual_transfer"
     | "cashier_accept_order"
-    | "cashier_mark_order_ready",
+    | "cashier_mark_order_ready"
+    | "cashier_mark_order_issued",
   input: CashierActionInput,
 ): Promise<CashierActionResult> {
   const orderId = input.orderId.trim().toLowerCase();
@@ -126,6 +134,7 @@ function mapCashierRpcError(message: string) {
   }
   if (/нельзя принять заказ в статусе/i.test(text)) return "Нельзя принять заказ в текущем статусе";
   if (/нельзя отметить готовым/i.test(text)) return "Нельзя отметить готовым в текущем статусе";
+  if (/нельзя отметить выданным/i.test(text)) return "Нельзя отметить выданным в текущем статусе";
   if (/некорректный канал|некорректный идентификатор чата/i.test(text)) {
     return "Некорректный запрос";
   }

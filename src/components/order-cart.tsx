@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Minus, Plus } from "lucide-react";
 import { DishPhoto } from "@/components/dish-photo";
 import { formatPrice, type Dish, type Venue } from "@/lib/menu";
@@ -29,6 +29,10 @@ import {
   type GuestPaymentOptions,
   type PublicTransferDetails,
 } from "@/lib/guest-payment-options";
+import {
+  loadGuestOrderContacts,
+  saveGuestOrderContacts,
+} from "@/lib/guest-order-contacts";
 import {
   clearGuestOrderSession,
   guestOrderStatusLabel,
@@ -98,6 +102,8 @@ export function OrderCart({
   const [pickupTime, setPickupTime] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  /** Tracks which slug already received device-local contact prefill (client only). */
+  const [contactsPrefillSlug, setContactsPrefillSlug] = useState<string | null>(null);
   const [comment, setComment] = useState("");
   /** Honeypot — must stay empty for real guests. */
   const [website, setWebsite] = useState("");
@@ -153,6 +159,17 @@ export function OrderCart({
     setPaymentOptions(venuePaymentSeed);
   }
 
+  // Prefill name/phone from this device + slug (after a prior successful order).
+  // Render-time adjust (same pattern as paymentOptionsSeed); skip SSR / avoid clobbering typed input.
+  if (typeof window !== "undefined" && contactsPrefillSlug !== slug) {
+    setContactsPrefillSlug(slug);
+    const stored = loadGuestOrderContacts(slug);
+    if (stored) {
+      if (!name.trim()) setName(stored.name);
+      if (phoneDigits(phone).length < 11) setPhone(stored.phone);
+    }
+  }
+
   const venueMessengerChannels = availableChannels(venue.channels, venue.orderEnabled !== false);
   const ownerContactChannels = useMemo(
     () => resolveOwnerCashierContactChannels(venue.channels, venue.orderEnabled !== false),
@@ -195,9 +212,39 @@ export function OrderCart({
   const placedOrderId = placed?.orderId;
   const placedStatus = placed?.status;
 
+  /** Same local cleanup as «Новый заказ»: drop tracker, keep cart / DB order / contacts. */
+  const dismissPlacedOrderTracker = useCallback(
+    (orderId: string) => {
+      clearGuestOrderSession(slug, orderId);
+      idempotencyKeyRef.current = null;
+      formOpenedAtRef.current = null;
+      formOpenedSigRef.current = "";
+      pushPrefetchOrderIdRef.current = null;
+      pushSilentBindOrderIdRef.current = null;
+      setPlaced(null);
+      setPushPending(false);
+      setPushSubscribed(false);
+      setPushError("");
+      setPushDismissedOrderId(null);
+      setPushSilentAttemptedOrderId(null);
+      setVapidPublicKey(null);
+      setComment("");
+      setWebsite("");
+      setError("");
+      setCopyNotice("");
+      // name/phone stay — restored from guest-order-contacts on next checkout.
+    },
+    [slug],
+  );
+
   // Prefetch VAPID only after an order is placed — never on first page open.
   useEffect(() => {
-    if (!placedOrderId || placedStatus === "done" || placedStatus === "cancelled") {
+    if (
+      !placedOrderId ||
+      placedStatus === "done" ||
+      placedStatus === "issued" ||
+      placedStatus === "cancelled"
+    ) {
       pushPrefetchOrderIdRef.current = null;
       return;
     }
@@ -219,7 +266,7 @@ export function OrderCart({
   // Permission already granted: bind quietly; retry later if save failed.
   useEffect(() => {
     if (!placed || !placedOrderId || !vapidPublicKey) return;
-    if (placedStatus === "done" || placedStatus === "cancelled") return;
+    if (placedStatus === "done" || placedStatus === "issued" || placedStatus === "cancelled") return;
     if (!guestPushSupported()) return;
     if (pushSubscribed) return;
 
@@ -279,6 +326,7 @@ export function OrderCart({
   const showPushSheet = Boolean(
     placed &&
       placed.status !== "done" &&
+      placed.status !== "issued" &&
       placed.status !== "cancelled" &&
       guestPushSupported() &&
       vapidPublicKey &&
@@ -290,12 +338,14 @@ export function OrderCart({
   const showPushSubscribed = Boolean(
     placed &&
       placed.status !== "done" &&
+      placed.status !== "issued" &&
       placed.status !== "cancelled" &&
       pushSubscribed,
   );
   const showPushDeniedHelp = Boolean(
     placed &&
       placed.status !== "done" &&
+      placed.status !== "issued" &&
       placed.status !== "cancelled" &&
       guestPushSupported() &&
       pushPermissionDenied &&
@@ -304,6 +354,7 @@ export function OrderCart({
   const showPushIosInstallHint = Boolean(
     placed &&
       placed.status !== "done" &&
+      placed.status !== "issued" &&
       placed.status !== "cancelled" &&
       pushUnsupported &&
       isLikelyIosDevice() &&
@@ -315,10 +366,11 @@ export function OrderCart({
       ? placed.transfer ?? publicTransfer
       : null;
 
-  const statusTerminal = placed?.status === "done" || placed?.status === "cancelled";
+  // Keep polling through «done» until cashier marks «issued» (or guest cancels).
+  const statusStopPoll = placed?.status === "cancelled" || placed?.status === "issued";
 
   useEffect(() => {
-    if (!placed || statusTerminal) return;
+    if (!placed || statusStopPoll) return;
 
     let cancelled = false;
     let timerId: number | null = null;
@@ -326,7 +378,7 @@ export function OrderCart({
     const poll = async () => {
       const current = placedRef.current;
       if (!current || cancelled) return;
-      if (current.status === "done" || current.status === "cancelled") return;
+      if (current.status === "cancelled" || current.status === "issued") return;
       if (statusInFlightRef.current) return;
 
       statusInFlightRef.current = true;
@@ -362,6 +414,13 @@ export function OrderCart({
         }
         const next = normalizeGuestOrderStatus(payload.status);
         if (!next) return;
+
+        // Cashier handed order out → clear progress strip like «Новый заказ».
+        if (next === "issued") {
+          dismissPlacedOrderTracker(current.orderId);
+          return;
+        }
+
         const nextPaymentMethod =
           payload.paymentMethod === "on_pickup" || payload.paymentMethod === "manual_transfer"
             ? payload.paymentMethod
@@ -407,9 +466,9 @@ export function OrderCart({
       statusInFlightRef.current = false;
       if (timerId != null) window.clearInterval(timerId);
     };
-    // placed status is read via placedRef; restart only on order identity / terminal.
+    // placed status is read via placedRef; restart only on order identity / stop flag.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- placed object changes every status tick
-  }, [slug, placed?.orderId, placed?.idempotencyKey, statusTerminal]);
+  }, [slug, placed?.orderId, placed?.idempotencyKey, statusStopPoll, dismissPlacedOrderTracker]);
 
   /**
    * Flags come from SSR (`venue.payment*`). Fetch `/payment-options` only when transfer
@@ -741,6 +800,8 @@ export function OrderCart({
         },
         { setAsLatest: true },
       );
+      // Device-local contacts for this slug only — after successful place, not before.
+      saveGuestOrderContacts(slug, { name, phone });
 
       // Мессенджер не открываем автоматически — клиент остаётся на странице меню.
       // Связь с кассиром — отдельными кнопками по включённым каналам владельца.
@@ -1038,25 +1099,7 @@ export function OrderCart({
               ) : null}
               <button
                 type="button"
-                onClick={() => {
-                  clearGuestOrderSession(slug, placed.orderId);
-                  idempotencyKeyRef.current = null;
-                  formOpenedAtRef.current = null;
-                  formOpenedSigRef.current = "";
-                  pushPrefetchOrderIdRef.current = null;
-                  pushSilentBindOrderIdRef.current = null;
-                  setPlaced(null);
-                  setPushPending(false);
-                  setPushSubscribed(false);
-                  setPushError("");
-                  setPushDismissedOrderId(null);
-                  setPushSilentAttemptedOrderId(null);
-                  setVapidPublicKey(null);
-                  setComment("");
-                  setWebsite("");
-                  setError("");
-                  setCopyNotice("");
-                }}
+                onClick={() => dismissPlacedOrderTracker(placed.orderId)}
                 className="h-11 rounded-full border border-line px-4 text-sm"
               >
                 Новый заказ
@@ -1580,7 +1623,7 @@ const STATUS_STEPS = [
 
 function guestOrderStatusStepIndex(status: GuestOrderStatus) {
   if (status === "accepted") return 1;
-  if (status === "done") return 2;
+  if (status === "done" || status === "issued") return 2;
   if (status === "new") return 0;
   return -1;
 }
@@ -1589,7 +1632,7 @@ function guestOrderStatusBadgeClass(status: GuestOrderStatus) {
   if (status === "accepted") {
     return "border-[#f0a35e]/45 bg-[#f0a35e]/15 text-[#ffc48a]";
   }
-  if (status === "done") {
+  if (status === "done" || status === "issued") {
     return "border-[#16a34a] bg-[#16a34a] text-white";
   }
   if (status === "cancelled") {
@@ -1609,7 +1652,7 @@ function guestOrderStatusStepCircleClass(status: GuestOrderStatus, state: "done"
   if (status === "accepted") {
     return "border-2 border-[#22c55e] bg-background text-foreground";
   }
-  if (status === "done") {
+  if (status === "done" || status === "issued") {
     return "border-[#16a34a] bg-[#16a34a] text-white shadow-[0_0_0_3px_rgba(34,197,94,0.35)]";
   }
   return "border-[#7eb6ff]/50 bg-[#7eb6ff]/18 text-[#b7d6ff]";
@@ -1618,7 +1661,7 @@ function guestOrderStatusStepCircleClass(status: GuestOrderStatus, state: "done"
 function GuestOrderStatusVisual({ status }: { status: GuestOrderStatus }) {
   const activeIndex = guestOrderStatusStepIndex(status);
   const label = guestOrderStatusLabel(status);
-  const allComplete = status === "done";
+  const allComplete = status === "done" || status === "issued";
 
   return (
     <div className="mt-3 min-w-0 overflow-hidden rounded-2xl border border-line bg-card/70 p-3 sm:p-4">

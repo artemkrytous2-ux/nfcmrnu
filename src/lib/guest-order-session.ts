@@ -9,7 +9,7 @@
  * idempotencyKey stays local-only — never put it in URL, push, or logs.
  */
 
-export type GuestOrderStatus = "new" | "accepted" | "done" | "cancelled";
+export type GuestOrderStatus = "new" | "accepted" | "done" | "issued" | "cancelled";
 
 /** How long a terminal (done/cancelled) tracker stays restorable locally. */
 export const GUEST_ORDER_TERMINAL_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -44,13 +44,20 @@ export function guestOrderStatusLabel(status: string): string {
   if (value === "new") return "Отправлен";
   if (value === "accepted") return "Готовится";
   if (value === "done") return "Готов";
+  if (value === "issued") return "Выдан";
   if (value === "cancelled") return "Заказ отменён";
   return "Отправлен";
 }
 
 export function normalizeGuestOrderStatus(value: string): GuestOrderStatus | null {
   const status = value.trim().toLowerCase();
-  if (status === "new" || status === "accepted" || status === "done" || status === "cancelled") {
+  if (
+    status === "new" ||
+    status === "accepted" ||
+    status === "done" ||
+    status === "issued" ||
+    status === "cancelled"
+  ) {
     return status;
   }
   return null;
@@ -160,6 +167,12 @@ export function loadGuestOrderSession(slug: string, orderId: string): GuestOrder
   if (typeof window === "undefined") return null;
   const record = readRecordRaw(slug, orderId);
   if (!record) return null;
+
+  // Issued = handed to guest: clear tracker like «Новый заказ» (keep DB row).
+  if (record.status === "issued") {
+    clearGuestOrderSession(record.slug, record.orderId);
+    return null;
+  }
 
   if (isGuestOrderTerminalRetentionExpired(record)) {
     clearGuestOrderSession(record.slug, record.orderId);

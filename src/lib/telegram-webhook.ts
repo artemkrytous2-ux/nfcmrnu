@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   cashierAcceptOrder,
   cashierConfirmManualTransfer,
+  cashierMarkOrderIssued,
   cashierMarkOrderReady,
   type CashierActionResult,
 } from "@/lib/cashier-actions";
@@ -19,6 +20,7 @@ import {
 import {
   buildOrderInlineKeyboard,
   parseTelegramCashierCallback,
+  type TelegramCashierCallbackAction,
 } from "@/lib/telegram-order-keyboards";
 import { notifyGuestOrderReady } from "@/lib/guest-order-push";
 import { logGuestPush, shortId } from "@/lib/guest-push-log";
@@ -196,8 +198,10 @@ async function handleCashierCallback(admin: SupabaseClient, callback: CallbackQu
     result = await cashierConfirmManualTransfer(admin, input);
   } else if (parsed.action === "acc") {
     result = await cashierAcceptOrder(admin, input);
-  } else {
+  } else if (parsed.action === "rdy") {
     result = await cashierMarkOrderReady(admin, input);
+  } else {
+    result = await cashierMarkOrderIssued(admin, input);
   }
 
   if (!result.ok) {
@@ -217,6 +221,7 @@ async function handleCashierCallback(admin: SupabaseClient, callback: CallbackQu
 
   // Guest Web Push when order is done. Replay is safe: per-device ready_notified_at
   // skips already-delivered endpoints and retries only undelivered ones.
+  // «Заказ выдан» (iss) does not send push and does not touch subscriptions.
   if (parsed.action === "rdy" && result.ok && result.orderStatus.trim().toLowerCase() === "done") {
     logGuestPush("webhook.ready_trigger", {
       orderId: shortId(result.orderId),
@@ -258,10 +263,11 @@ async function resolveNextKeyboard(admin: SupabaseClient, result: Extract<Cashie
   });
 }
 
-function successCallbackText(action: "pay" | "acc" | "rdy", replay: boolean) {
+function successCallbackText(action: TelegramCashierCallbackAction, replay: boolean) {
   if (action === "pay") return replay ? "Оплата уже подтверждена" : "Оплата подтверждена";
   if (action === "acc") return replay ? "Заказ уже принят" : "Заказ принят";
-  return replay ? "Заказ уже готов" : "Заказ готов";
+  if (action === "rdy") return replay ? "Заказ уже готов" : "Заказ готов";
+  return replay ? "Заказ уже выдан" : "Заказ выдан";
 }
 
 function parseStartCommand(text: string): { isStart: boolean; payload: string | null } {

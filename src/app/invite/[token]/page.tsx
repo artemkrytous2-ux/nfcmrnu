@@ -6,6 +6,9 @@ type PageProps = {
   params: Promise<{ token: string }>;
 };
 
+/** Invite URLs are unique per token; no shared instant shell. */
+export const instant = false;
+
 export const metadata: Metadata = {
   title: "Активация кассы — NFCMENU",
   description: "Активация аккаунта кассира NFCMENU «КАССА».",

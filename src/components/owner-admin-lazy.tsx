@@ -8,6 +8,7 @@ import { getSupabase } from "@/lib/supabase";
 
 const MESSAGES_COLLAPSE_KEY = "nfcmenu.owner.messages.collapsed";
 const TELEGRAM_COLLAPSE_KEY = "nfcmenu.owner.telegram.collapsed";
+const KASSA_CASHIERS_COLLAPSE_KEY = "nfcmenu.owner.kassa-cashiers.collapsed";
 
 const sectionLoadingClass = "mt-6 h-14 animate-pulse rounded-2xl border border-line bg-card";
 
@@ -37,6 +38,17 @@ const OwnerTelegramNotifications = dynamic(
   () =>
     import("@/components/owner-telegram-notifications").then((mod) => ({
       default: mod.OwnerTelegramNotifications,
+    })),
+  {
+    ssr: false,
+    loading: () => <div className={sectionLoadingClass} aria-hidden="true" />,
+  },
+);
+
+const OwnerKassaCashiers = dynamic(
+  () =>
+    import("@/components/owner-kassa-cashiers").then((mod) => ({
+      default: mod.OwnerKassaCashiers,
     })),
   {
     ssr: false,
@@ -167,6 +179,33 @@ export function LazyOwnerTelegramNotifications() {
   }
 
   return <OwnerTelegramNotifications startExpanded />;
+}
+
+/** Loads KASSA cashiers chunk on first expand (separate from Telegram). */
+export function LazyOwnerKassaCashiers() {
+  const [armed, setArmed] = useState(() => wasSectionExpanded(KASSA_CASHIERS_COLLAPSE_KEY));
+
+  if (!armed) {
+    return (
+      <section className="panel-card panel-card-flush mt-6">
+        <button
+          type="button"
+          onClick={() => {
+            writeCollapsedPreference(KASSA_CASHIERS_COLLAPSE_KEY, false);
+            setArmed(true);
+          }}
+          aria-expanded={false}
+          aria-controls="owner-kassa-cashiers-panel"
+          className="panel-collapse-trigger"
+        >
+          <span className="panel-section-title">Кассиры (КАССА)</span>
+          <ChevronDown className="size-5 shrink-0 text-muted" />
+        </button>
+      </section>
+    );
+  }
+
+  return <OwnerKassaCashiers startExpanded />;
 }
 
 function readCollapsedPreference(key: string) {

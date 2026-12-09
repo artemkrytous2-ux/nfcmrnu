@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { ensurePwaInstallCapture } from "@/lib/pwa-install-capture";
+import { isKassaHostname } from "@/lib/kassa-host";
 
 // As soon as this root client module loads — before dynamic VenueInstallPrompt.
 if (typeof window !== "undefined") {
@@ -20,6 +21,8 @@ const UPDATE_MIN_INTERVAL_MS = 30_000;
  * Push handlers live in the active worker. `sw.js` already calls `skipWaiting()`
  * and `clients.claim()`, so after a successful update the new script handles
  * subsequent pushes without deleting PushSubscriptions or reloading in a loop.
+ *
+ * Skipped on kassa.nfcmenu.pro so guest SW does not claim the КАССА origin.
  */
 export function PwaRegister() {
   useEffect(() => {
@@ -27,6 +30,7 @@ export function PwaRegister() {
 
     if (process.env.NODE_ENV !== "production") return;
     if (!("serviceWorker" in navigator)) return;
+    if (isKassaHostname(window.location.hostname)) return;
 
     let cancelled = false;
     let lastUpdateAt = 0;

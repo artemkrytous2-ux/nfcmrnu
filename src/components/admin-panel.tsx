@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { ChevronDown, Eye, EyeOff, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { DishPhoto } from "@/components/dish-photo";
 import {
+  LazyOwnerKassaCashiers,
   LazyOwnerMarketingSection,
   LazyOwnerMessages,
   LazyOwnerTelegramNotifications,
@@ -1374,6 +1375,7 @@ function MenuEditor({
           }}
         />
         <LazyOwnerTelegramNotifications />
+        <LazyOwnerKassaCashiers />
       </div>
     );
   }

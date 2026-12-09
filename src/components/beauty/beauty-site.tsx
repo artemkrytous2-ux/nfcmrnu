@@ -15,6 +15,16 @@ export function BeautySite({ menu }: { menu: MenuState }) {
       <BeautyServices categories={menu.categories} services={menu.dishes} />
       <BeautyContacts venue={menu.venue} />
       <BeautyBooking venue={menu.venue} />
+      <p className="mt-8 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] text-center">
+        <a
+          href="https://nfcmenu.pro"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[11px] leading-4 tracking-[0.01em] text-muted/80 underline-offset-2 hover:text-muted hover:underline"
+        >
+          Работает на NFCMENU
+        </a>
+      </p>
     </div>
   );
 }

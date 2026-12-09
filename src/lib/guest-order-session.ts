@@ -78,6 +78,19 @@ export function isGuestOrderTerminalStatus(status: GuestOrderStatus | string | u
   return status === "done" || status === "cancelled";
 }
 
+/**
+ * Orders that still block a quiet second checkout (warn before placing another).
+ * Issued / cancelled are finished for the guest — no warning.
+ * «Готов» (done) still counts until cashier marks issued.
+ */
+export function isGuestOrderActiveForWarning(
+  status: GuestOrderStatus | string | undefined | null,
+): boolean {
+  if (status == null || status === "") return true;
+  const value = String(status).trim().toLowerCase();
+  return value === "new" || value === "accepted" || value === "done";
+}
+
 export function isGuestOrderTerminalRetentionExpired(
   record: Pick<GuestOrderSessionRecord, "status" | "terminalAt">,
   nowMs: number = Date.now(),
@@ -161,6 +174,67 @@ export function loadLatestGuestOrderSession(slug: string): GuestOrderSessionReco
   const latestOrderId = readLatestOrderId(normalizedSlug);
   if (!latestOrderId) return null;
   return loadGuestOrderSession(normalizedSlug, latestOrderId);
+}
+
+/**
+ * All restorable local sessions for a venue slug (per-order keys already used for durability).
+ * Scans localStorage + sessionStorage — no new identity system; guest still proves each
+ * order via stored idempotencyKey on the status API.
+ * Newest (createdAt / latest pointer) first.
+ */
+export function listGuestOrderSessions(slug: string): GuestOrderSessionRecord[] {
+  if (typeof window === "undefined") return [];
+  const normalizedSlug = slug.trim().toLowerCase();
+  if (!normalizedSlug) return [];
+
+  const orderIds = new Set<string>();
+  const prefix = `${ORDER_KEY_PREFIX}${normalizedSlug}:`;
+
+  collectOrderIdsFromStore(window.localStorage, prefix, orderIds);
+  collectOrderIdsFromStore(window.sessionStorage, prefix, orderIds);
+
+  const latest = readLatestOrderId(normalizedSlug);
+  if (latest) orderIds.add(latest);
+
+  const records: GuestOrderSessionRecord[] = [];
+  for (const orderId of orderIds) {
+    const record = loadGuestOrderSession(normalizedSlug, orderId);
+    if (record) records.push(record);
+  }
+
+  records.sort((a, b) => {
+    const aMs = a.createdAt ? Date.parse(a.createdAt) : 0;
+    const bMs = b.createdAt ? Date.parse(b.createdAt) : 0;
+    if (bMs !== aMs) return bMs - aMs;
+    if (latest) {
+      if (a.orderId === latest) return -1;
+      if (b.orderId === latest) return 1;
+    }
+    return a.orderId.localeCompare(b.orderId);
+  });
+
+  return records;
+}
+
+function collectOrderIdsFromStore(
+  store: Storage,
+  prefix: string,
+  into: Set<string>,
+) {
+  try {
+    for (let index = 0; index < store.length; index += 1) {
+      const key = store.key(index);
+      if (!key || !key.startsWith(prefix)) continue;
+      const orderId = key.slice(prefix.length).trim().toLowerCase();
+      if (
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId)
+      ) {
+        into.add(orderId);
+      }
+    }
+  } catch {
+    // private mode / disabled storage
+  }
 }
 
 export function loadGuestOrderSession(slug: string, orderId: string): GuestOrderSessionRecord | null {

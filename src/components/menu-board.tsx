@@ -15,10 +15,13 @@ export function MenuBoard({
   menu,
   ready,
   cartScope,
+  showPoweredBy = false,
 }: {
   menu: MenuState | null;
   ready: boolean;
   cartScope: string;
+  /** Public guest menu only — never enable in demo/admin previews. */
+  showPoweredBy?: boolean;
 }) {
   const cart = useCart(cartScope);
   const [categoryId, setCategoryId] = useState("");
@@ -91,8 +94,11 @@ export function MenuBoard({
     menu?.venue.callButtonEnabled === true ? venuePhoneHref(menu.venue.orderPhone) : "";
   const showCall = Boolean(callHref);
 
+  // Bottom gap: keep safe-area only. Fixed cart clearance comes from scrolling into
+  // OrderCart below the menu — a large permanent pb-* left empty space under the footer
+  // once the floating bar hides over #order.
   return (
-    <div className={`mx-auto w-full max-w-[440px] px-4 pt-5 ${ordersEnabled ? "pb-28" : "pb-10"}`}>
+    <div className="mx-auto w-full max-w-[440px] px-4 pt-5 pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
       {ready && menu ? (
         <>
           <header className="flex items-start justify-between gap-4">
@@ -253,6 +259,19 @@ export function MenuBoard({
             Позвонить
           </a>
         </div>
+      ) : null}
+
+      {showPoweredBy ? (
+        <p className="mt-6 text-center">
+          <a
+            href="https://nfcmenu.pro"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[11px] leading-4 tracking-[0.01em] text-muted/80 underline-offset-2 hover:text-muted hover:underline"
+          >
+            Работает на NFCMENU
+          </a>
+        </p>
       ) : null}
     </div>
   );

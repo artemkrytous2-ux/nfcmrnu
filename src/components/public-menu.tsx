@@ -61,15 +61,25 @@ function PublicMenuView({
         <VenueInstallPrompt slug={slug} enabled={promptEnabled} />
       ) : null}
       {!ready ? (
-        <MenuBoard menu={null} ready={false} cartScope={slug} />
+        <MenuBoard menu={null} ready={false} cartScope={slug} showPoweredBy />
       ) : unavailable || !menu ? (
-        <div className="mx-auto w-full max-w-[440px] px-4 pt-16 pb-28">
+        <div className="mx-auto w-full max-w-[440px] px-4 pt-16 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]">
           <p className="text-[22px] leading-none font-extrabold tracking-[-0.03em] uppercase">Меню недоступно</p>
+          <p className="mt-8 text-center">
+            <a
+              href="https://nfcmenu.pro"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[11px] leading-4 tracking-[0.01em] text-muted/80 underline-offset-2 hover:text-muted hover:underline"
+            >
+              Работает на NFCMENU
+            </a>
+          </p>
         </div>
       ) : kind === "beauty" ? (
         <BeautySite menu={menu} />
       ) : (
-        <MenuBoard menu={menu} ready cartScope={slug} />
+        <MenuBoard menu={menu} ready cartScope={slug} showPoweredBy />
       )}
     </div>
   );

@@ -36,8 +36,9 @@ import {
 import {
   clearGuestOrderSession,
   guestOrderStatusLabel,
+  isGuestOrderActiveForWarning,
+  listGuestOrderSessions,
   loadGuestOrderSession,
-  loadLatestGuestOrderSession,
   normalizeGuestOrderStatus,
   saveGuestOrderSession,
   updateGuestOrderSessionStatus,
@@ -127,9 +128,23 @@ export function OrderCart({
   const [pending, setPending] = useState(false);
   /** Guest review step — no order API until explicit confirm. */
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [placed, setPlaced] = useState<PlacedOrderInfo | null>(() =>
-    placedFromSession(slug, venue),
+  /** Second-order warning when another local order is still active (not issued/cancelled). */
+  const [activeOrderWarningOpen, setActiveOrderWarningOpen] = useState(false);
+  const [activeOrderCheckPending, setActiveOrderCheckPending] = useState(false);
+  const [placedOrders, setPlacedOrders] = useState<PlacedOrderInfo[]>(() =>
+    placedOrdersFromSession(slug, venue),
   );
+  /** Independent collapse state per tracker (orderId → expanded). */
+  const [trackerExpanded, setTrackerExpanded] = useState<Record<string, boolean>>(() => {
+    const initial = placedOrdersFromSession(slug, venue);
+    const deepLink = readOrderIdFromLocation();
+    const map: Record<string, boolean> = {};
+    for (let index = 0; index < initial.length; index += 1) {
+      const orderId = initial[index].orderId;
+      map[orderId] = deepLink ? orderId === deepLink : index === 0;
+    }
+    return map;
+  });
   const [barHidden, setBarHidden] = useState(false);
   const [copyNotice, setCopyNotice] = useState("");
   /** Ready-push opt-in — never request permission until guest taps «Подключить». */
@@ -146,8 +161,8 @@ export function OrderCart({
   /** True once guest engages checkout (form ticket / focus) — defers transfer fetch. */
   const [checkoutActive, setCheckoutActive] = useState(false);
   const idempotencyKeyRef = useRef<string | null>(null);
-  const statusInFlightRef = useRef(false);
-  const placedRef = useRef<PlacedOrderInfo | null>(null);
+  const statusInFlightRef = useRef<Set<string>>(new Set());
+  const placedOrdersRef = useRef<PlacedOrderInfo[]>([]);
   const formOpenedAtRef = useRef<number | null>(null);
   const formOpenedSigRef = useRef("");
   const formTicketInFlightRef = useRef(false);
@@ -206,36 +221,58 @@ export function OrderCart({
   const total = cartTotal(lines);
 
   useEffect(() => {
-    placedRef.current = placed;
-  }, [placed]);
+    placedOrdersRef.current = placedOrders;
+  }, [placedOrders]);
 
-  const placedOrderId = placed?.orderId;
-  const placedStatus = placed?.status;
+  /** Newest active order drives existing push UX (no push architecture change). */
+  const pushTarget = useMemo(() => {
+    return (
+      placedOrders.find(
+        (order) =>
+          order.status !== "done" &&
+          order.status !== "issued" &&
+          order.status !== "cancelled",
+      ) ?? null
+    );
+  }, [placedOrders]);
+  const placedOrderId = pushTarget?.orderId;
+  const placedStatus = pushTarget?.status;
 
-  /** Same local cleanup as «Новый заказ»: drop tracker, keep cart / DB order / contacts. */
+  /** Drop one local tracker; keep cart / other trackers / DB rows / contacts. */
   const dismissPlacedOrderTracker = useCallback(
     (orderId: string) => {
       clearGuestOrderSession(slug, orderId);
-      idempotencyKeyRef.current = null;
-      formOpenedAtRef.current = null;
-      formOpenedSigRef.current = "";
-      pushPrefetchOrderIdRef.current = null;
-      pushSilentBindOrderIdRef.current = null;
-      setPlaced(null);
-      setPushPending(false);
-      setPushSubscribed(false);
-      setPushError("");
-      setPushDismissedOrderId(null);
-      setPushSilentAttemptedOrderId(null);
-      setVapidPublicKey(null);
-      setComment("");
-      setWebsite("");
-      setError("");
+      setPlacedOrders((current) => current.filter((row) => row.orderId !== orderId));
+      setTrackerExpanded((current) => {
+        if (!(orderId in current)) return current;
+        const next = { ...current };
+        delete next[orderId];
+        return next;
+      });
+      if (pushPrefetchOrderIdRef.current === orderId) {
+        pushPrefetchOrderIdRef.current = null;
+      }
+      if (pushSilentBindOrderIdRef.current === orderId) {
+        pushSilentBindOrderIdRef.current = null;
+      }
+      if (pushDismissedOrderId === orderId) setPushDismissedOrderId(null);
+      if (pushSilentAttemptedOrderId === orderId) setPushSilentAttemptedOrderId(null);
       setCopyNotice("");
-      // name/phone stay — restored from guest-order-contacts on next checkout.
     },
-    [slug],
+    [slug, pushDismissedOrderId, pushSilentAttemptedOrderId],
   );
+
+  const scrollToOrderTracker = useCallback((orderId: string) => {
+    const run = () => {
+      document
+        .getElementById(`guest-order-tracker-${orderId}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    // Wait for DOM paint after state commit.
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(run);
+    });
+  }, []);
 
   // Prefetch VAPID only after an order is placed — never on first page open.
   useEffect(() => {
@@ -265,7 +302,7 @@ export function OrderCart({
 
   // Permission already granted: bind quietly; retry later if save failed.
   useEffect(() => {
-    if (!placed || !placedOrderId || !vapidPublicKey) return;
+    if (!pushTarget || !placedOrderId || !vapidPublicKey) return;
     if (placedStatus === "done" || placedStatus === "issued" || placedStatus === "cancelled") return;
     if (!guestPushSupported()) return;
     if (pushSubscribed) return;
@@ -281,8 +318,8 @@ export function OrderCart({
 
     void subscribeGuestOrderPush({
       slug,
-      orderId: placed.orderId,
-      idempotencyKey: placed.idempotencyKey,
+      orderId: pushTarget.orderId,
+      idempotencyKey: pushTarget.idempotencyKey,
       vapidPublicKey,
       silentIfGranted: true,
     }).then((result) => {
@@ -303,7 +340,7 @@ export function OrderCart({
       cancelled = true;
     };
   }, [
-    placed,
+    pushTarget,
     placedOrderId,
     placedStatus,
     vapidPublicKey,
@@ -324,10 +361,10 @@ export function OrderCart({
   );
   // First-time prompt (default) or late subscribe after granted bind failed.
   const showPushSheet = Boolean(
-    placed &&
-      placed.status !== "done" &&
-      placed.status !== "issued" &&
-      placed.status !== "cancelled" &&
+    pushTarget &&
+      pushTarget.status !== "done" &&
+      pushTarget.status !== "issued" &&
+      pushTarget.status !== "cancelled" &&
       guestPushSupported() &&
       vapidPublicKey &&
       !pushSubscribed &&
@@ -336,52 +373,50 @@ export function OrderCart({
         (pushPermission === "granted" && pushSilentAttempted)),
   );
   const showPushSubscribed = Boolean(
-    placed &&
-      placed.status !== "done" &&
-      placed.status !== "issued" &&
-      placed.status !== "cancelled" &&
+    pushTarget &&
+      pushTarget.status !== "done" &&
+      pushTarget.status !== "issued" &&
+      pushTarget.status !== "cancelled" &&
       pushSubscribed,
   );
   const showPushDeniedHelp = Boolean(
-    placed &&
-      placed.status !== "done" &&
-      placed.status !== "issued" &&
-      placed.status !== "cancelled" &&
+    pushTarget &&
+      pushTarget.status !== "done" &&
+      pushTarget.status !== "issued" &&
+      pushTarget.status !== "cancelled" &&
       guestPushSupported() &&
       pushPermissionDenied &&
       !pushSubscribed,
   );
   const showPushIosInstallHint = Boolean(
-    placed &&
-      placed.status !== "done" &&
-      placed.status !== "issued" &&
-      placed.status !== "cancelled" &&
+    pushTarget &&
+      pushTarget.status !== "done" &&
+      pushTarget.status !== "issued" &&
+      pushTarget.status !== "cancelled" &&
       pushUnsupported &&
       isLikelyIosDevice() &&
       !isStandaloneDisplayMode(),
   );
 
-  const placedTransfer =
-    placed?.paymentMethod === "manual_transfer"
-      ? placed.transfer ?? publicTransfer
-      : null;
-
-  // Keep polling through «done» until cashier marks «issued» (or guest cancels).
-  const statusStopPoll = placed?.status === "cancelled" || placed?.status === "issued";
+  const placedOrdersKey = placedOrders
+    .map((order) => `${order.orderId}:${order.idempotencyKey}`)
+    .join("|");
+  const hasPollableOrders = placedOrders.some(
+    (order) => order.status !== "cancelled" && order.status !== "issued",
+  );
 
   useEffect(() => {
-    if (!placed || statusStopPoll) return;
+    if (!hasPollableOrders) return;
 
     let cancelled = false;
     let timerId: number | null = null;
 
-    const poll = async () => {
-      const current = placedRef.current;
-      if (!current || cancelled) return;
+    const pollOne = async (current: PlacedOrderInfo) => {
+      if (cancelled) return;
       if (current.status === "cancelled" || current.status === "issued") return;
-      if (statusInFlightRef.current) return;
+      if (statusInFlightRef.current.has(current.orderId)) return;
 
-      statusInFlightRef.current = true;
+      statusInFlightRef.current.add(current.orderId);
       try {
         const response = await fetch(
           `/api/m/${encodeURIComponent(slug)}/orders/${encodeURIComponent(current.orderId)}/status`,
@@ -404,18 +439,16 @@ export function OrderCart({
           | null;
         if (cancelled) return;
         if (response.status === 404) {
-          clearGuestOrderSession(slug, current.orderId);
-          setPlaced(null);
+          dismissPlacedOrderTracker(current.orderId);
           return;
         }
         if (!response.ok || !payload || payload.ok !== true || typeof payload.status !== "string") {
-          // Network / 5xx / malformed — keep local session and last known UI status.
           return;
         }
         const next = normalizeGuestOrderStatus(payload.status);
         if (!next) return;
 
-        // Cashier handed order out → clear progress strip like «Новый заказ».
+        // Cashier handed order out → clear that tracker like «Новый заказ».
         if (next === "issued") {
           dismissPlacedOrderTracker(current.orderId);
           return;
@@ -437,45 +470,55 @@ export function OrderCart({
           status: next,
           createdAt: nextCreatedAt ?? null,
         });
-        setPlaced((prev) =>
-          prev
-            ? {
-                ...prev,
-                status: next,
-                ...(nextPaymentMethod !== undefined ? { paymentMethod: nextPaymentMethod } : {}),
-                ...(nextPaymentStatus !== undefined ? { paymentStatus: nextPaymentStatus } : {}),
-                ...(nextTransfer !== undefined ? { transfer: nextTransfer } : {}),
-                ...(nextCreatedAt !== undefined ? { createdAt: nextCreatedAt } : {}),
-              }
-            : prev,
+        setPlacedOrders((prev) =>
+          prev.map((row) =>
+            row.orderId === current.orderId
+              ? {
+                  ...row,
+                  status: next,
+                  ...(nextPaymentMethod !== undefined ? { paymentMethod: nextPaymentMethod } : {}),
+                  ...(nextPaymentStatus !== undefined ? { paymentStatus: nextPaymentStatus } : {}),
+                  ...(nextTransfer !== undefined ? { transfer: nextTransfer } : {}),
+                  ...(nextCreatedAt !== undefined ? { createdAt: nextCreatedAt } : {}),
+                }
+              : row,
+          ),
         );
       } catch {
         // Keep last known status; next tick retries.
       } finally {
-        statusInFlightRef.current = false;
+        statusInFlightRef.current.delete(current.orderId);
       }
     };
 
-    void poll();
+    const pollAll = async () => {
+      const snapshot = placedOrdersRef.current.filter(
+        (order) => order.status !== "cancelled" && order.status !== "issued",
+      );
+      for (const order of snapshot) {
+        await pollOne(order);
+      }
+    };
+
+    void pollAll();
     timerId = window.setInterval(() => {
-      void poll();
+      void pollAll();
     }, STATUS_POLL_MS);
 
+    const inFlight = statusInFlightRef.current;
     return () => {
       cancelled = true;
-      statusInFlightRef.current = false;
+      inFlight.clear();
       if (timerId != null) window.clearInterval(timerId);
     };
-    // placed status is read via placedRef; restart only on order identity / stop flag.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- placed object changes every status tick
-  }, [slug, placed?.orderId, placed?.idempotencyKey, statusStopPoll, dismissPlacedOrderTracker]);
+  }, [slug, placedOrdersKey, hasPollableOrders, dismissPlacedOrderTracker]);
 
   /**
    * Flags come from SSR (`venue.payment*`). Fetch `/payment-options` only when transfer
    * details are actually needed — not on menu open.
    */
   const shouldFetchTransferDetails =
-    placed?.paymentMethod === "manual_transfer" ||
+    placedOrders.some((order) => order.paymentMethod === "manual_transfer") ||
     paymentMethodChoice === "manual_transfer" ||
     (paymentMethod === "manual_transfer" && checkoutActive);
 
@@ -645,13 +688,104 @@ export function OrderCart({
     return true;
   };
 
+  /** Refresh local trackers from status API; return whether any still block a quiet second order. */
+  const refreshAndDetectActiveOrders = useCallback(async (): Promise<boolean> => {
+    const candidates = listGuestOrderSessions(slug);
+    if (candidates.length === 0 && placedOrdersRef.current.length === 0) return false;
+
+    const byId = new Map<string, PlacedOrderInfo>();
+    for (const row of placedOrdersRef.current) byId.set(row.orderId, row);
+    for (const stored of candidates) {
+      if (!byId.has(stored.orderId)) {
+        byId.set(stored.orderId, sessionRecordToPlaced(stored, venue));
+      }
+    }
+
+    let hasActive = false;
+    const nextRows: PlacedOrderInfo[] = [];
+
+    for (const row of byId.values()) {
+      try {
+        const response = await fetch(
+          `/api/m/${encodeURIComponent(slug)}/orders/${encodeURIComponent(row.orderId)}/status`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ idempotencyKey: row.idempotencyKey }),
+            cache: "no-store",
+          },
+        );
+        if (response.status === 404) {
+          clearGuestOrderSession(slug, row.orderId);
+          continue;
+        }
+        const payload = (await response.json().catch(() => null)) as
+          | { ok?: boolean; status?: string; createdAt?: string | null }
+          | null;
+        if (!response.ok || !payload || payload.ok !== true || typeof payload.status !== "string") {
+          // Fail closed for warning: treat unknown live status as still active if local says so.
+          if (isGuestOrderActiveForWarning(row.status)) hasActive = true;
+          nextRows.push(row);
+          continue;
+        }
+        const next = normalizeGuestOrderStatus(payload.status);
+        if (!next) {
+          if (isGuestOrderActiveForWarning(row.status)) hasActive = true;
+          nextRows.push(row);
+          continue;
+        }
+        if (next === "issued") {
+          clearGuestOrderSession(slug, row.orderId);
+          continue;
+        }
+        const nextCreatedAt =
+          typeof payload.createdAt === "string" && Number.isFinite(Date.parse(payload.createdAt))
+            ? new Date(payload.createdAt).toISOString()
+            : row.createdAt;
+        updateGuestOrderSessionStatus(slug, row.orderId, {
+          status: next,
+          createdAt: nextCreatedAt,
+        });
+        if (isGuestOrderActiveForWarning(next)) hasActive = true;
+        nextRows.push({
+          ...row,
+          status: next,
+          createdAt: nextCreatedAt ?? null,
+        });
+      } catch {
+        if (isGuestOrderActiveForWarning(row.status)) hasActive = true;
+        nextRows.push(row);
+      }
+    }
+
+    nextRows.sort((a, b) => {
+      const aMs = a.createdAt ? Date.parse(a.createdAt) : 0;
+      const bMs = b.createdAt ? Date.parse(b.createdAt) : 0;
+      return bMs - aMs;
+    });
+    setPlacedOrders(nextRows);
+    return hasActive;
+  }, [slug, venue]);
+
   /** Opens confirmation only — does not create an order or notify Telegram. */
   const openConfirm = () => {
-    if (pending || placed) return;
+    if (pending || activeOrderCheckPending || confirmOpen || activeOrderWarningOpen) return;
     if (!validateCheckout()) return;
     // Drop any password-manager autofill that landed in the honeypot while the guest typed.
     setWebsite("");
-    setConfirmOpen(true);
+    setActiveOrderCheckPending(true);
+    void (async () => {
+      try {
+        const hasActive = await refreshAndDetectActiveOrders();
+        if (hasActive) {
+          setActiveOrderWarningOpen(true);
+          return;
+        }
+        setConfirmOpen(true);
+      } finally {
+        setActiveOrderCheckPending(false);
+      }
+    })();
   };
 
   const closeConfirm = () => {
@@ -659,14 +793,27 @@ export function OrderCart({
     setConfirmOpen(false);
   };
 
+  const closeActiveOrderWarning = () => {
+    if (pending || activeOrderCheckPending) return;
+    setActiveOrderWarningOpen(false);
+  };
+
+  const confirmActiveOrderWarning = () => {
+    if (pending || activeOrderCheckPending) return;
+    setActiveOrderWarningOpen(false);
+    setConfirmOpen(true);
+  };
+
   useEffect(() => {
-    if (!confirmOpen) return;
+    if (!confirmOpen && !activeOrderWarningOpen) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !pending) setConfirmOpen(false);
+      if (event.key !== "Escape" || pending || activeOrderCheckPending) return;
+      if (confirmOpen) setConfirmOpen(false);
+      if (activeOrderWarningOpen) setActiveOrderWarningOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [confirmOpen, pending]);
+  }, [confirmOpen, activeOrderWarningOpen, pending, activeOrderCheckPending]);
 
   const submit = async () => {
     if (pending) return;
@@ -803,9 +950,7 @@ export function OrderCart({
       // Device-local contacts for this slug only — after successful place, not before.
       saveGuestOrderContacts(slug, { name, phone });
 
-      // Мессенджер не открываем автоматически — клиент остаётся на странице меню.
-      // Связь с кассиром — отдельными кнопками по включённым каналам владельца.
-      setPlaced({
+      const nextPlaced: PlacedOrderInfo = {
         orderId,
         idempotencyKey: usedIdempotencyKey,
         orderCode: payload.orderCode,
@@ -822,15 +967,29 @@ export function OrderCart({
         contactChannel: contactChannels[0] ?? null,
         contactChannels,
         createdAt,
-      });
+      };
+
+      // Мессенджер не открываем автоматически — клиент остаётся на странице меню.
+      // Keep prior trackers; prepend the new order and expand it.
+      setPlacedOrders((current) => [
+        nextPlaced,
+        ...current.filter((row) => row.orderId !== orderId),
+      ]);
+      setTrackerExpanded((current) => ({ ...current, [orderId]: true }));
       setCopyNotice("");
       setPushPending(false);
       setPushSubscribed(false);
       setPushError("");
       setPushDismissedOrderId(null);
       pushSilentBindOrderIdRef.current = null;
+      // Fresh idempotency + form ticket for a subsequent order on this page.
+      idempotencyKeyRef.current = null;
+      formOpenedAtRef.current = null;
+      formOpenedSigRef.current = "";
       setConfirmOpen(false);
+      setActiveOrderWarningOpen(false);
       onClear();
+      scrollToOrderTracker(orderId);
     } catch {
       setError("Нет связи с сервером. Проверьте интернет и нажмите ещё раз — заказ не продублируется.");
     } finally {
@@ -992,14 +1151,20 @@ export function OrderCart({
           </div>
         ) : null}
 
-        {error && !confirmOpen ? <p className="menu-danger mt-4 text-sm">{error}</p> : null}
+        {error && !confirmOpen && !activeOrderWarningOpen ? (
+          <p className="menu-danger mt-4 text-sm">{error}</p>
+        ) : null}
         <button
           type="button"
           onClick={openConfirm}
-          disabled={pending || Boolean(placed)}
+          disabled={pending || activeOrderCheckPending}
           className="menu-on-accent mt-5 flex h-14 w-full items-center justify-center rounded-full bg-accent text-[17px] font-semibold disabled:opacity-60"
         >
-          {pending ? "Сохраняем заказ…" : placed ? "Заказ принят" : "Отправить заказ"}
+          {pending
+            ? "Сохраняем заказ…"
+            : activeOrderCheckPending
+              ? "Проверяем заказы…"
+              : "Отправить заказ"}
         </button>
         {callHref ? (
           <a
@@ -1010,101 +1175,152 @@ export function OrderCart({
           </a>
         ) : null}
 
-        {placed ? (
-          <div className="mt-5 rounded-2xl border border-line bg-background p-4">
-            <p className="text-sm text-accent">Заказ № {placed.orderCode}</p>
-            <GuestOrderStatusVisual status={placed.status} />
-            {placed.status === "cancelled" ? (
-              <p className="mt-3 text-sm font-medium text-foreground" role="status">
-                Заказ отменён
-              </p>
-            ) : null}
-            <GuestPaymentStatusBlock
-              paymentMethod={placed.paymentMethod}
-              paymentStatus={placed.paymentStatus}
-              transfer={placedTransfer}
-              transferLoadState={
-                placed.paymentMethod === "manual_transfer" ? transferUiState : "idle"
-              }
-              onRetryTransfer={() => setTransferFetchKey((current) => current + 1)}
-              onCopyAccount={(account) => {
-                void navigator.clipboard.writeText(account).then(
-                  () => setCopyNotice("Номер скопирован"),
-                  () => setCopyNotice("Не удалось скопировать"),
-                );
-              }}
-              copyNotice={copyNotice}
-            />
-            <CashierContactBlock
-              contactChannels={
-                placed.contactChannels.length > 0
-                  ? placed.contactChannels
-                  : ownerContactChannels
-              }
-              orderPhone={placed.orderPhone || venue.orderPhone}
-              orderCode={placed.orderCode}
-              onOpen={(href) => {
-                const opened = window.open(href, "_blank", "noopener,noreferrer");
-                if (!opened) {
-                  try {
-                    window.location.assign(href);
-                  } catch {
-                    // ignore
-                  }
-                }
-              }}
-            />
-            <div className="mt-4">
-              <p className="text-[17px] font-semibold leading-6 text-foreground">Заказ принят!</p>
-              <p className="mt-1.5 text-sm leading-6 text-muted">
-                Заказ уже передан заведению. Следите за его статусом здесь.
-              </p>
-            </div>
-            {showPushSubscribed ? (
-              <div className="mt-4 rounded-2xl border border-line bg-card/70 p-3 sm:p-4">
-                <p className="text-sm leading-6 text-foreground" role="status">
-                  Уведомление о готовности включено.
-                </p>
-              </div>
-            ) : null}
-            {showPushDeniedHelp ? (
-              <div className="mt-4 rounded-2xl border border-line bg-card/70 p-3 sm:p-4">
-                <p className="text-sm font-medium text-foreground">Уведомления выключены</p>
-                <p className="mt-1.5 text-sm leading-6 text-muted">
-                  {isLikelyIosDevice()
-                    ? "Разрешите уведомления для этого сайта в Настройки → Уведомления (или в настройках Safari для веб-приложения на экране «Домой»). Заказ и статус работают без push."
-                    : "Разрешите уведомления для этого сайта в настройках браузера. Заказ и статус работают без push."}
-                </p>
-              </div>
-            ) : null}
-            {showPushIosInstallHint ? (
-              <div className="mt-4 rounded-2xl border border-line bg-card/70 p-3 sm:p-4">
-                <p className="text-sm font-medium text-foreground">Push на iPhone</p>
-                <p className="mt-1.5 text-sm leading-6 text-muted">
-                  Чтобы получать уведомления о готовности, добавьте меню на экран «Домой» (Safari → Поделиться → На
-                  экран «Домой») и откройте его оттуда. Нужен iOS 16.4 или новее. Заказ можно отслеживать и без
-                  уведомлений.
-                </p>
-              </div>
-            ) : null}
-            <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-              {placed.message ? (
-                <button
-                  type="button"
-                  onClick={() => void navigator.clipboard.writeText(placed.message)}
-                  className="h-11 rounded-full border border-line px-4 text-sm"
+        {placedOrders.length > 0 ? (
+          <div className="mt-5 grid gap-3">
+            {placedOrders.map((order) => {
+              const expanded = trackerExpanded[order.orderId] !== false;
+              const orderTransfer =
+                order.paymentMethod === "manual_transfer"
+                  ? order.transfer ?? publicTransfer
+                  : null;
+              return (
+                <article
+                  key={order.orderId}
+                  id={`guest-order-tracker-${order.orderId}`}
+                  className="scroll-mt-[max(1.25rem,env(safe-area-inset-top,0px))] rounded-2xl border border-line bg-background"
                 >
-                  Скопировать заказ
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => dismissPlacedOrderTracker(placed.orderId)}
-                className="h-11 rounded-full border border-line px-4 text-sm"
-              >
-                Новый заказ
-              </button>
-            </div>
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    onClick={() =>
+                      setTrackerExpanded((current) => ({
+                        ...current,
+                        [order.orderId]: !expanded,
+                      }))
+                    }
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-accent">
+                        Заказ № {order.orderCode}
+                      </span>
+                      <span
+                        className={`mt-1.5 inline-flex max-w-full rounded-full border px-2.5 py-1 text-xs font-semibold leading-none ${guestOrderStatusBadgeClass(order.status)}`}
+                      >
+                        {guestOrderStatusLabel(order.status)}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-xs text-muted">
+                      {expanded ? "Свернуть" : "Открыть"}
+                    </span>
+                  </button>
+
+                  {expanded ? (
+                    <div className="border-t border-line px-4 pb-4 pt-1">
+                      <GuestOrderStatusVisual status={order.status} />
+                      {order.status === "cancelled" ? (
+                        <p className="mt-3 text-sm font-medium text-foreground" role="status">
+                          Заказ отменён
+                        </p>
+                      ) : null}
+                      <GuestPaymentStatusBlock
+                        paymentMethod={order.paymentMethod}
+                        paymentStatus={order.paymentStatus}
+                        transfer={orderTransfer}
+                        transferLoadState={
+                          order.paymentMethod === "manual_transfer" ? transferUiState : "idle"
+                        }
+                        onRetryTransfer={() => setTransferFetchKey((current) => current + 1)}
+                        onCopyAccount={(account) => {
+                          void navigator.clipboard.writeText(account).then(
+                            () => setCopyNotice("Номер скопирован"),
+                            () => setCopyNotice("Не удалось скопировать"),
+                          );
+                        }}
+                        copyNotice={
+                          pushTarget?.orderId === order.orderId ||
+                          placedOrders[0]?.orderId === order.orderId
+                            ? copyNotice
+                            : ""
+                        }
+                      />
+                      <CashierContactBlock
+                        contactChannels={
+                          order.contactChannels.length > 0
+                            ? order.contactChannels
+                            : ownerContactChannels
+                        }
+                        orderPhone={order.orderPhone || venue.orderPhone}
+                        orderCode={order.orderCode}
+                        onOpen={(href) => {
+                          const opened = window.open(href, "_blank", "noopener,noreferrer");
+                          if (!opened) {
+                            try {
+                              window.location.assign(href);
+                            } catch {
+                              // ignore
+                            }
+                          }
+                        }}
+                      />
+                      <div className="mt-4">
+                        <p className="text-[17px] font-semibold leading-6 text-foreground">
+                          Заказ принят!
+                        </p>
+                        <p className="mt-1.5 text-sm leading-6 text-muted">
+                          Заказ уже передан заведению. Следите за его статусом здесь.
+                        </p>
+                      </div>
+                      {showPushSubscribed && pushTarget?.orderId === order.orderId ? (
+                        <div className="mt-4 rounded-2xl border border-line bg-card/70 p-3 sm:p-4">
+                          <p className="text-sm leading-6 text-foreground" role="status">
+                            Уведомление о готовности включено.
+                          </p>
+                        </div>
+                      ) : null}
+                      {showPushDeniedHelp && pushTarget?.orderId === order.orderId ? (
+                        <div className="mt-4 rounded-2xl border border-line bg-card/70 p-3 sm:p-4">
+                          <p className="text-sm font-medium text-foreground">Уведомления выключены</p>
+                          <p className="mt-1.5 text-sm leading-6 text-muted">
+                            {isLikelyIosDevice()
+                              ? "Разрешите уведомления для этого сайта в Настройки → Уведомления (или в настройках Safari для веб-приложения на экране «Домой»). Заказ и статус работают без push."
+                              : "Разрешите уведомления для этого сайта в настройках браузера. Заказ и статус работают без push."}
+                          </p>
+                        </div>
+                      ) : null}
+                      {showPushIosInstallHint && pushTarget?.orderId === order.orderId ? (
+                        <div className="mt-4 rounded-2xl border border-line bg-card/70 p-3 sm:p-4">
+                          <p className="text-sm font-medium text-foreground">Push на iPhone</p>
+                          <p className="mt-1.5 text-sm leading-6 text-muted">
+                            Чтобы получать уведомления о готовности, добавьте меню на экран «Домой»
+                            (Safari → Поделиться → На экран «Домой») и откройте его оттуда. Нужен iOS
+                            16.4 или новее. Заказ можно отслеживать и без уведомлений.
+                          </p>
+                        </div>
+                      ) : null}
+                      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                        {order.message ? (
+                          <button
+                            type="button"
+                            onClick={() => void navigator.clipboard.writeText(order.message)}
+                            className="h-11 rounded-full border border-line px-4 text-sm"
+                          >
+                            Скопировать заказ
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => dismissPlacedOrderTracker(order.orderId)}
+                          className="h-11 rounded-full border border-line px-4 text-sm"
+                        >
+                          Скрыть трекер
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </article>
+              );
+            })}
           </div>
         ) : null}
 
@@ -1115,7 +1331,7 @@ export function OrderCart({
         </p>
       </section>
 
-      {count > 0 && !barHidden && !confirmOpen ? (
+      {count > 0 && !barHidden && !confirmOpen && !activeOrderWarningOpen ? (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-background/95 px-4 py-3 backdrop-blur-md pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <button
             type="button"
@@ -1130,7 +1346,7 @@ export function OrderCart({
         </div>
       ) : null}
 
-      {showPushSheet && placed ? (
+      {showPushSheet && pushTarget ? (
         <div className="pointer-events-none fixed inset-x-0 top-0 z-[45] flex justify-center px-3 pt-[max(0.5rem,env(safe-area-inset-top))]">
           <div
             role="dialog"
@@ -1156,8 +1372,8 @@ export function OrderCart({
                 aria-label="Закрыть предложение уведомлений"
                 disabled={pushPending}
                 onClick={() => {
-                  dismissGuestPushPromptForOrder(placed.orderId);
-                  setPushDismissedOrderId(placed.orderId);
+                  dismissGuestPushPromptForOrder(pushTarget.orderId);
+                  setPushDismissedOrderId(pushTarget.orderId);
                   setPushError("");
                 }}
                 className="grid size-9 shrink-0 place-items-center rounded-full border border-line text-lg leading-none text-muted disabled:opacity-60"
@@ -1180,8 +1396,8 @@ export function OrderCart({
                   setPushPending(true);
                   void subscribeGuestOrderPush({
                     slug,
-                    orderId: placed.orderId,
-                    idempotencyKey: placed.idempotencyKey,
+                    orderId: pushTarget.orderId,
+                    idempotencyKey: pushTarget.idempotencyKey,
                     vapidPublicKey,
                     silentIfGranted: pushPermission === "granted",
                   }).then((result) => {
@@ -1189,12 +1405,12 @@ export function OrderCart({
                     if (result.ok) {
                       setPushSubscribed(true);
                       setPushError("");
-                      setPushDismissedOrderId(placed.orderId);
+                      setPushDismissedOrderId(pushTarget.orderId);
                       return;
                     }
                     if (result.denied) {
                       setPushError("");
-                      setPushDismissedOrderId(placed.orderId);
+                      setPushDismissedOrderId(pushTarget.orderId);
                       return;
                     }
                     setPushError(result.message);
@@ -1208,13 +1424,61 @@ export function OrderCart({
                 type="button"
                 disabled={pushPending}
                 onClick={() => {
-                  dismissGuestPushPromptForOrder(placed.orderId);
-                  setPushDismissedOrderId(placed.orderId);
+                  dismissGuestPushPromptForOrder(pushTarget.orderId);
+                  setPushDismissedOrderId(pushTarget.orderId);
                   setPushError("");
                 }}
                 className="flex min-h-11 w-full shrink-0 flex-1 items-center justify-center rounded-full border border-line px-4 py-2.5 text-sm font-medium text-foreground disabled:opacity-60 sm:min-w-0"
               >
                 Не сейчас
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {activeOrderWarningOpen ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
+          <button
+            type="button"
+            aria-label="Закрыть предупреждение"
+            className="absolute inset-0 bg-black/55"
+            disabled={pending || activeOrderCheckPending}
+            onClick={closeActiveOrderWarning}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="guest-active-order-warning-title"
+            className="relative z-10 flex w-full max-w-[440px] flex-col overflow-hidden rounded-t-[22px] border border-line bg-card sm:mx-4 sm:rounded-[22px]"
+          >
+            <div className="px-4 py-4 sm:px-5">
+              <h3
+                id="guest-active-order-warning-title"
+                className="text-[17px] font-semibold leading-6 text-foreground"
+              >
+                Предыдущий заказ ещё не выдан
+              </h3>
+              <p className="mt-2 text-sm leading-6 text-muted">
+                Вы точно хотите сделать ещё один заказ?
+              </p>
+            </div>
+            <div className="flex flex-col gap-3 border-t border-line px-4 py-4 sm:px-5 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <button
+                type="button"
+                disabled={pending || activeOrderCheckPending}
+                onClick={confirmActiveOrderWarning}
+                className="menu-on-accent flex h-14 w-full items-center justify-center rounded-full bg-accent px-4 text-[17px] font-semibold disabled:opacity-60"
+              >
+                Подтвердить
+              </button>
+              <button
+                type="button"
+                disabled={pending || activeOrderCheckPending}
+                onClick={closeActiveOrderWarning}
+                className="flex h-14 w-full items-center justify-center rounded-full border border-line bg-background px-4 text-[17px] font-semibold text-foreground disabled:opacity-60"
+              >
+                Отменить
               </button>
             </div>
           </div>
@@ -1369,17 +1633,10 @@ function readOrderIdFromLocation(): string | null {
   }
 }
 
-function placedFromSession(
-  slug: string,
+function sessionRecordToPlaced(
+  stored: NonNullable<ReturnType<typeof loadGuestOrderSession>>,
   venue: Venue,
-): PlacedOrderInfo | null {
-  const deepLinkOrderId = readOrderIdFromLocation();
-  // Strict deep-link: never fall back to another (latest) order for ?order=.
-  const stored = deepLinkOrderId
-    ? loadGuestOrderSession(slug, deepLinkOrderId)
-    : loadLatestGuestOrderSession(slug);
-  if (!stored) return null;
-  if (deepLinkOrderId && stored.orderId !== deepLinkOrderId) return null;
+): PlacedOrderInfo {
   const paymentMethod =
     stored.paymentMethod === "on_pickup" || stored.paymentMethod === "manual_transfer"
       ? stored.paymentMethod
@@ -1392,15 +1649,18 @@ function placedFromSession(
         : resolveOwnerCashierContactChannels(venue.channels, venue.orderEnabled !== false);
   const createdAt = stored.createdAt ?? null;
   const status =
-    stored.status && normalizeGuestOrderStatus(stored.status)
-      ? stored.status
-      : "new";
+    stored.status && normalizeGuestOrderStatus(stored.status) ? stored.status : "new";
   return {
     orderId: stored.orderId,
     idempotencyKey: stored.idempotencyKey,
     orderCode: stored.orderCode,
     message: "",
-    channel: contactChannels[0] === "max" ? "max" : contactChannels[0] === "telegram" ? "telegram" : "none",
+    channel:
+      contactChannels[0] === "max"
+        ? "max"
+        : contactChannels[0] === "telegram"
+          ? "telegram"
+          : "none",
     orderPhone: venue.orderPhone,
     status,
     paymentMethod,
@@ -1410,6 +1670,24 @@ function placedFromSession(
     contactChannels,
     createdAt,
   };
+}
+
+function placedOrdersFromSession(slug: string, venue: Venue): PlacedOrderInfo[] {
+  const deepLinkOrderId = readOrderIdFromLocation();
+  const listed = listGuestOrderSessions(slug).map((row) => sessionRecordToPlaced(row, venue));
+
+  if (deepLinkOrderId) {
+    // Strict deep-link: ensure the requested order is present when capability allows.
+    const deep = loadGuestOrderSession(slug, deepLinkOrderId);
+    if (deep && deep.orderId === deepLinkOrderId) {
+      const mapped = sessionRecordToPlaced(deep, venue);
+      return [mapped, ...listed.filter((row) => row.orderId !== mapped.orderId)];
+    }
+    // Unknown / foreign deep-link → show nothing (no leak of another guest's latest).
+    return [];
+  }
+
+  return listed;
 }
 
 function GuestPaymentStatusBlock({

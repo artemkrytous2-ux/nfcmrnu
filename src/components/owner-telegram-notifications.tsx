@@ -8,25 +8,13 @@ type TelegramRecipient = {
   id: string;
   label: string;
   linkedAt: string;
-  role: "owner" | "cashier";
+  role?: "owner" | "cashier";
 };
 
 type PendingLink = {
   deepLink: string;
   expiresAt: string;
   expiresInSeconds: number;
-  kind: "owner" | "cashier";
-};
-
-type CashierInvite = {
-  id: string;
-  label: string;
-  kind: "cashier";
-  status: "pending" | "used" | "expired";
-  createdAt: string;
-  expiresAt: string;
-  expiresInSeconds: number;
-  consumedAt: string | null;
 };
 
 const COLLAPSE_KEY = "nfcmenu.owner.telegram.collapsed";
@@ -57,169 +45,92 @@ export function OwnerTelegramNotifications({
   /** When true, open immediately (lazy mount after user click / restored preference). */
   startExpanded?: boolean;
 } = {}) {
-  const [ownerRecipients, setOwnerRecipients] = useState<TelegramRecipient[] | null>(null);
-  const [cashiers, setCashiers] = useState<TelegramRecipient[] | null>(null);
-  const [invites, setInvites] = useState<CashierInvite[] | null>(null);
-  const [pendingOwnerLink, setPendingOwnerLink] = useState<PendingLink | null>(null);
-  const [pendingCashierLink, setPendingCashierLink] = useState<PendingLink | null>(null);
+  const [recipients, setRecipients] = useState<TelegramRecipient[] | null>(null);
+  const [pendingLink, setPendingLink] = useState<PendingLink | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [creatingOwner, setCreatingOwner] = useState(false);
-  const [creatingCashier, setCreatingCashier] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(() =>
     startExpanded ? false : readCollapsedPreference(),
   );
   const ready = true;
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const ownerPollRef = useRef<number | null>(null);
-  const cashierPollRef = useRef<number | null>(null);
-  const ownerCountAtLinkRef = useRef(0);
-  const cashierCountAtLinkRef = useRef(0);
+  const pollRef = useRef<number | null>(null);
+  const countAtLinkRef = useRef(0);
 
-  const loadOwnerRecipients = useCallback(async () => {
-    const result = await ownerAuthorized("/api/owner/telegram/recipients?role=owner");
+  const loadRecipients = useCallback(async () => {
+    // Without ?role= — owner + cashier bindings in one list (API supports optional filter).
+    const result = await ownerAuthorized("/api/owner/telegram/recipients");
     if (!result.ok) {
       setError(result.message);
-      setOwnerRecipients([]);
+      setRecipients([]);
       return false;
     }
     const rows = Array.isArray(result.payload.recipients) ? result.payload.recipients : [];
-    const parsed = rows.filter(isTelegramRecipient).map(withDefaultRole("owner"));
-    setOwnerRecipients(parsed);
+    setRecipients(rows.filter(isTelegramRecipient));
     setError("");
     return true;
   }, []);
-
-  const loadCashiers = useCallback(async () => {
-    const result = await ownerAuthorized("/api/owner/telegram/recipients?role=cashier");
-    if (!result.ok) {
-      setError(result.message);
-      setCashiers([]);
-      return false;
-    }
-    const rows = Array.isArray(result.payload.recipients) ? result.payload.recipients : [];
-    const parsed = rows.filter(isTelegramRecipient).map(withDefaultRole("cashier"));
-    setCashiers(parsed);
-    setError("");
-    return true;
-  }, []);
-
-  const loadInvites = useCallback(async () => {
-    const result = await ownerAuthorized("/api/owner/telegram/link?kind=cashier");
-    if (!result.ok) {
-      // Soft: invites list is secondary to connected cashiers.
-      setInvites([]);
-      return false;
-    }
-    const rows = Array.isArray(result.payload.invites) ? result.payload.invites : [];
-    setInvites(rows.filter(isCashierInvite));
-    return true;
-  }, []);
-
-  const refreshAll = useCallback(async () => {
-    await Promise.all([loadOwnerRecipients(), loadCashiers(), loadInvites()]);
-  }, [loadOwnerRecipients, loadCashiers, loadInvites]);
 
   // Load data only after the section is expanded (or restored open).
   useEffect(() => {
     if (collapsed) return;
     const timer = window.setTimeout(() => {
-      void refreshAll();
+      void loadRecipients();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [collapsed, refreshAll]);
+  }, [collapsed, loadRecipients]);
 
   useEffect(() => {
-    if (!pendingOwnerLink && !pendingCashierLink) return;
+    if (!pendingLink) return;
     const tick = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(tick);
-  }, [pendingOwnerLink, pendingCashierLink]);
+  }, [pendingLink]);
 
   useEffect(() => {
-    if (!pendingOwnerLink) {
-      stopPolling(ownerPollRef);
+    if (!pendingLink) {
+      stopPolling(pollRef);
       return;
     }
 
-    const expiresAtMs = Date.parse(pendingOwnerLink.expiresAt);
+    const expiresAtMs = Date.parse(pendingLink.expiresAt);
     if (Number.isFinite(expiresAtMs) && expiresAtMs <= Date.now()) {
       const timer = window.setTimeout(() => {
-        setPendingOwnerLink(null);
+        setPendingLink(null);
         setNotice("Срок ссылки истёк. Создайте новую.");
-        stopPolling(ownerPollRef);
+        stopPolling(pollRef);
       }, 0);
       return () => window.clearTimeout(timer);
     }
 
-    stopPolling(ownerPollRef);
-    ownerPollRef.current = window.setInterval(() => {
+    stopPolling(pollRef);
+    pollRef.current = window.setInterval(() => {
       void (async () => {
-        const result = await ownerAuthorized("/api/owner/telegram/recipients?role=owner");
+        const result = await ownerAuthorized("/api/owner/telegram/recipients");
         if (!result.ok) return;
         const rows = Array.isArray(result.payload.recipients) ? result.payload.recipients : [];
-        const parsed = rows.filter(isTelegramRecipient).map(withDefaultRole("owner"));
-        setOwnerRecipients(parsed);
-        if (parsed.length > ownerCountAtLinkRef.current) {
-          setPendingOwnerLink(null);
-          setNotice("Telegram владельца подключён.");
-          stopPolling(ownerPollRef);
+        const parsed = rows.filter(isTelegramRecipient);
+        setRecipients(parsed);
+        if (parsed.length > countAtLinkRef.current) {
+          setPendingLink(null);
+          setNotice("Telegram подключён.");
+          stopPolling(pollRef);
         }
       })();
     }, 4000);
 
-    return () => stopPolling(ownerPollRef);
-  }, [pendingOwnerLink]);
-
-  useEffect(() => {
-    if (!pendingCashierLink) {
-      stopPolling(cashierPollRef);
-      return;
-    }
-
-    const expiresAtMs = Date.parse(pendingCashierLink.expiresAt);
-    if (Number.isFinite(expiresAtMs) && expiresAtMs <= Date.now()) {
-      const timer = window.setTimeout(() => {
-        setPendingCashierLink(null);
-        setNotice("Срок приглашения кассира истёк. Создайте новое.");
-        stopPolling(cashierPollRef);
-        void loadInvites();
-      }, 0);
-      return () => window.clearTimeout(timer);
-    }
-
-    stopPolling(cashierPollRef);
-    cashierPollRef.current = window.setInterval(() => {
-      void (async () => {
-        const [cashiersResult] = await Promise.all([
-          ownerAuthorized("/api/owner/telegram/recipients?role=cashier"),
-          loadInvites(),
-        ]);
-        if (!cashiersResult.ok) return;
-        const rows = Array.isArray(cashiersResult.payload.recipients)
-          ? cashiersResult.payload.recipients
-          : [];
-        const parsed = rows.filter(isTelegramRecipient).map(withDefaultRole("cashier"));
-        setCashiers(parsed);
-        if (parsed.length > cashierCountAtLinkRef.current) {
-          setPendingCashierLink(null);
-          setNotice("Кассир подключён.");
-          stopPolling(cashierPollRef);
-        }
-      })();
-    }, 4000);
-
-    return () => stopPolling(cashierPollRef);
-  }, [pendingCashierLink, loadInvites]);
+    return () => stopPolling(pollRef);
+  }, [pendingLink]);
 
   useEffect(() => {
     if (collapsed) return;
     const onVisible = () => {
-      if (document.visibilityState === "visible") void refreshAll();
+      if (document.visibilityState === "visible") void loadRecipients();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [collapsed, refreshAll]);
+  }, [collapsed, loadRecipients]);
 
   const toggleCollapsed = () => {
     setCollapsed((current) => {
@@ -229,74 +140,47 @@ export function OwnerTelegramNotifications({
     });
   };
 
-  const createOwnerLink = async () => {
-    setCreatingOwner(true);
+  const createLink = async () => {
+    setCreating(true);
     setError("");
     setNotice("");
+    // Единая ссылка = owner-токен: тот же функционал уведомлений и кнопок заказа.
+    // Роль cashier в API/БД сохраняем для уже привязанных аккаунтов.
     const result = await ownerAuthorized("/api/owner/telegram/link", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ kind: "owner" }),
     });
-    setCreatingOwner(false);
+    setCreating(false);
 
     if (!result.ok) {
       setError(result.message);
       return;
     }
 
-    const pending = parsePendingLink(result.payload, "owner");
+    const pending = parsePendingLink(result.payload);
     if (!pending) {
       setError("Не удалось создать ссылку");
       return;
     }
 
-    ownerCountAtLinkRef.current = ownerRecipients?.length ?? 0;
-    setPendingOwnerLink(pending);
+    countAtLinkRef.current = recipients?.length ?? 0;
+    setPendingLink(pending);
     setNowMs(Date.now());
     setNotice("Ссылка создана. Откройте Telegram и нажмите Start.");
   };
 
-  const createCashierInvite = async () => {
-    setCreatingCashier(true);
-    setError("");
-    setNotice("");
-    const result = await ownerAuthorized("/api/owner/telegram/link", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "cashier" }),
-    });
-    setCreatingCashier(false);
-
-    if (!result.ok) {
-      setError(result.message);
-      return;
-    }
-
-    const pending = parsePendingLink(result.payload, "cashier");
-    if (!pending) {
-      setError("Не удалось создать приглашение");
-      return;
-    }
-
-    cashierCountAtLinkRef.current = cashiers?.length ?? 0;
-    setPendingCashierLink(pending);
-    setNowMs(Date.now());
-    setNotice("Приглашение кассира создано. Передайте ссылку — срок 20 минут.");
-    await loadInvites();
-  };
-
-  const copyLink = async (link: PendingLink | null, successMessage: string) => {
-    if (!link) return;
+  const copyLink = async () => {
+    if (!pendingLink) return;
     try {
-      await navigator.clipboard.writeText(link.deepLink);
-      setNotice(successMessage);
+      await navigator.clipboard.writeText(pendingLink.deepLink);
+      setNotice("Ссылка скопирована");
     } catch {
       setError("Не удалось скопировать ссылку");
     }
   };
 
-  const disconnect = async (recipientId: string, kind: "owner" | "cashier") => {
+  const disconnect = async (recipientId: string) => {
     setDisconnectingId(recipientId);
     setError("");
     setNotice("");
@@ -310,39 +194,22 @@ export function OwnerTelegramNotifications({
       setError(result.message);
       return;
     }
-    setNotice(kind === "cashier" ? "Кассир отключён" : "Получатель отключён");
-    if (kind === "cashier") {
-      await Promise.all([loadCashiers(), loadInvites()]);
-    } else {
-      await loadOwnerRecipients();
-    }
+    setNotice("Получатель отключён");
+    await loadRecipients();
   };
 
-  const ownerRemainingSeconds = pendingOwnerLink
-    ? Math.max(0, Math.floor((Date.parse(pendingOwnerLink.expiresAt) - nowMs) / 1000))
-    : 0;
-  const cashierRemainingSeconds = pendingCashierLink
-    ? Math.max(0, Math.floor((Date.parse(pendingCashierLink.expiresAt) - nowMs) / 1000))
+  const remainingSeconds = pendingLink
+    ? Math.max(0, Math.floor((Date.parse(pendingLink.expiresAt) - nowMs) / 1000))
     : 0;
 
   useEffect(() => {
-    if (!(pendingOwnerLink && ownerRemainingSeconds <= 0)) return;
+    if (!(pendingLink && remainingSeconds <= 0)) return;
     const timer = window.setTimeout(() => {
-      setPendingOwnerLink(null);
+      setPendingLink(null);
       setNotice("Срок ссылки истёк. Создайте новую.");
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [pendingOwnerLink, ownerRemainingSeconds]);
-
-  useEffect(() => {
-    if (!(pendingCashierLink && cashierRemainingSeconds <= 0)) return;
-    const timer = window.setTimeout(() => {
-      setPendingCashierLink(null);
-      setNotice("Срок приглашения кассира истёк. Создайте новое.");
-      void loadInvites();
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [pendingCashierLink, cashierRemainingSeconds, loadInvites]);
+  }, [pendingLink, remainingSeconds]);
 
   return (
     <section className="panel-card panel-card-flush mt-6">
@@ -362,8 +229,9 @@ export function OwnerTelegramNotifications({
       {!collapsed ? (
         <div id="owner-telegram-panel" className="panel-collapse-body">
           <p className="panel-muted">
-            Подключение бота, чтобы вы получали уведомления о новых заказах. Не связано с кнопками
-            «Связаться с кассиром» у гостя (они в «Способах оплаты»).
+            Одна ссылка для всех сотрудников: подключите Telegram, чтобы получать уведомления о новых
+            заказах и работать с ними в боте. Не связано с кнопками «Связаться с кассиром» у гостя (они
+            в «Способах оплаты»).
           </p>
           {error ? (
             <p className="panel-danger-text text-sm leading-6" role="alert">
@@ -377,21 +245,21 @@ export function OwnerTelegramNotifications({
           ) : null}
 
           <div className="panel-nested">
-            <p className="panel-eyebrow text-accent">Ваш Telegram</p>
+            <p className="panel-eyebrow text-accent">Подключить Telegram</p>
             <p className="panel-muted mt-2">
               Нажмите «Подключить Telegram», откройте ссылку в приложении и нажмите{" "}
-              <span className="text-foreground">Start</span> у бота. Ссылка одноразовая и действует
-              20 минут. Это привязка владельца — отдельно от кассиров.
+              <span className="text-foreground">Start</span> у бота. Ссылка одноразовая и действует 20
+              минут. Её можно передать любому сотруднику — функционал одинаковый.
             </p>
 
-            {pendingOwnerLink ? (
+            {pendingLink ? (
               <div className="mt-4 grid gap-3">
                 <p className="text-sm text-foreground">
-                  Ссылка действует ещё {formatRemaining(ownerRemainingSeconds)}.
+                  Ссылка действует ещё {formatRemaining(remainingSeconds)}.
                 </p>
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <a
-                    href={pendingOwnerLink.deepLink}
+                    href={pendingLink.deepLink}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="panel-btn panel-btn-ghost gap-2"
@@ -401,7 +269,7 @@ export function OwnerTelegramNotifications({
                   </a>
                   <button
                     type="button"
-                    onClick={() => void copyLink(pendingOwnerLink, "Ссылка скопирована")}
+                    onClick={() => void copyLink()}
                     className="panel-btn panel-btn-ghost gap-2"
                   >
                     <Copy className="size-4" aria-hidden="true" strokeWidth={1.75} />
@@ -410,7 +278,7 @@ export function OwnerTelegramNotifications({
                 </div>
                 <button
                   type="button"
-                  onClick={() => void loadOwnerRecipients()}
+                  onClick={() => void loadRecipients()}
                   className="justify-self-start text-sm text-muted"
                 >
                   Обновить список
@@ -419,41 +287,41 @@ export function OwnerTelegramNotifications({
             ) : (
               <button
                 type="button"
-                onClick={() => void createOwnerLink()}
-                disabled={creatingOwner}
+                onClick={() => void createLink()}
+                disabled={creating}
                 className="panel-btn panel-btn-ghost mt-4 w-full sm:w-auto"
               >
-                {creatingOwner ? "Создаём ссылку…" : "Подключить Telegram"}
+                {creating ? "Создаём ссылку…" : "Подключить Telegram"}
               </button>
             )}
           </div>
 
           <div>
             <div className="flex items-center justify-between gap-3">
-              <p className="panel-eyebrow text-accent">Подключённые чаты владельца</p>
+              <p className="panel-eyebrow text-accent">Подключённые чаты</p>
               <button
                 type="button"
-                onClick={() => void loadOwnerRecipients()}
+                onClick={() => void loadRecipients()}
                 className="text-xs text-muted"
               >
                 Обновить
               </button>
             </div>
 
-            {ownerRecipients === null ? (
+            {recipients === null ? (
               <div className="mt-3 h-20 animate-pulse rounded-2xl bg-background" />
-            ) : ownerRecipients.length === 0 ? (
-              <p className="mt-3 text-sm text-muted">Пока нет подключённых чатов владельца.</p>
+            ) : recipients.length === 0 ? (
+              <p className="mt-3 text-sm text-muted">Пока нет подключённых чатов.</p>
             ) : (
               <ul className="mt-3 grid gap-3">
-                {ownerRecipients.map((recipient) => (
+                {recipients.map((recipient) => (
                   <li
                     key={recipient.id}
                     className="flex flex-col gap-3 rounded-2xl border border-line bg-background px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="min-w-0">
                       <p className="text-[15px] font-semibold tracking-[-0.02em]">
-                        {recipient.label.trim() || "Telegram владельца"}
+                        {recipient.label.trim() || "Telegram"}
                       </p>
                       <p className="mt-1 text-[12px] text-muted">
                         Подключён {formatDate(recipient.linkedAt)}
@@ -462,7 +330,7 @@ export function OwnerTelegramNotifications({
                     <button
                       type="button"
                       disabled={disconnectingId === recipient.id}
-                      onClick={() => void disconnect(recipient.id, "owner")}
+                      onClick={() => void disconnect(recipient.id)}
                       className="panel-btn panel-btn-ghost shrink-0"
                     >
                       {disconnectingId === recipient.id ? "Отключаем…" : "Отключить"}
@@ -471,142 +339,6 @@ export function OwnerTelegramNotifications({
                 ))}
               </ul>
             )}
-          </div>
-
-          <div className="panel-nested mt-2">
-            <p className="panel-eyebrow text-accent">Кассиры</p>
-            <p className="panel-muted mt-2">
-              Персональные одноразовые приглашения для кассиров. Кассир получает уведомления только
-              этого заведения и может работать с заказами в боте, но не получает доступ к кабинету
-              владельца, подписке и настройкам.
-            </p>
-
-            {pendingCashierLink ? (
-              <div className="mt-4 grid gap-3">
-                <p className="text-sm text-foreground">
-                  Приглашение действует ещё {formatRemaining(cashierRemainingSeconds)}.
-                </p>
-                <p className="text-xs text-muted">Статус: ожидает подключения</p>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <a
-                    href={pendingCashierLink.deepLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="panel-btn panel-btn-ghost gap-2"
-                  >
-                    <ExternalLink className="size-4" aria-hidden="true" strokeWidth={1.75} />
-                    Открыть Telegram
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void copyLink(pendingCashierLink, "Ссылка приглашения скопирована")
-                    }
-                    className="panel-btn panel-btn-ghost gap-2"
-                  >
-                    <Copy className="size-4" aria-hidden="true" strokeWidth={1.75} />
-                    Скопировать ссылку
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void createCashierInvite()}
-                disabled={creatingCashier}
-                className="panel-btn panel-btn-ghost mt-4 w-full sm:w-auto"
-              >
-                {creatingCashier ? "Создаём приглашение…" : "Пригласить кассира"}
-              </button>
-            )}
-
-            <div className="mt-5">
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-medium text-foreground">Приглашения</p>
-                <button
-                  type="button"
-                  onClick={() => void loadInvites()}
-                  className="text-xs text-muted"
-                >
-                  Обновить
-                </button>
-              </div>
-              {invites === null ? (
-                <div className="mt-3 h-16 animate-pulse rounded-2xl bg-background" />
-              ) : invites.length === 0 ? (
-                <p className="mt-3 text-sm text-muted">Пока нет приглашений кассиров.</p>
-              ) : (
-                <ul className="mt-3 grid gap-2">
-                  {invites.map((invite) => (
-                    <li
-                      key={invite.id}
-                      className="rounded-2xl border border-line bg-background px-4 py-3"
-                    >
-                      <p className="text-sm font-medium text-foreground">
-                        {inviteStatusLabel(invite.status)}
-                      </p>
-                      <p className="mt-1 text-[12px] text-muted">
-                        Создано {formatDate(invite.createdAt)}
-                        {invite.status === "pending"
-                          ? ` · осталось ${formatRemaining(
-                              Math.max(
-                                0,
-                                Math.floor((Date.parse(invite.expiresAt) - nowMs) / 1000),
-                              ),
-                            )}`
-                          : invite.status === "used" && invite.consumedAt
-                            ? ` · использовано ${formatDate(invite.consumedAt)}`
-                            : ` · истекло ${formatDate(invite.expiresAt)}`}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="mt-5">
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-medium text-foreground">Подключённые кассиры</p>
-                <button
-                  type="button"
-                  onClick={() => void loadCashiers()}
-                  className="text-xs text-muted"
-                >
-                  Обновить
-                </button>
-              </div>
-              {cashiers === null ? (
-                <div className="mt-3 h-16 animate-pulse rounded-2xl bg-background" />
-              ) : cashiers.length === 0 ? (
-                <p className="mt-3 text-sm text-muted">Пока нет подключённых кассиров.</p>
-              ) : (
-                <ul className="mt-3 grid gap-3">
-                  {cashiers.map((cashier) => (
-                    <li
-                      key={cashier.id}
-                      className="flex flex-col gap-3 rounded-2xl border border-line bg-background px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-[15px] font-semibold tracking-[-0.02em]">
-                          {cashier.label.trim() || "Кассир"}
-                        </p>
-                        <p className="mt-1 text-[12px] text-muted">
-                          Подключён {formatDate(cashier.linkedAt)}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={disconnectingId === cashier.id}
-                        onClick={() => void disconnect(cashier.id, "cashier")}
-                        className="panel-btn panel-btn-ghost shrink-0"
-                      >
-                        {disconnectingId === cashier.id ? "Отключаем…" : "Отключить"}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
           </div>
         </div>
       ) : null}
@@ -644,25 +376,13 @@ async function ownerAuthorized(path: string, init?: RequestInit) {
   }
 }
 
-function parsePendingLink(
-  payload: Record<string, unknown>,
-  fallbackKind: "owner" | "cashier",
-): PendingLink | null {
+function parsePendingLink(payload: Record<string, unknown>): PendingLink | null {
   const deepLink = typeof payload.deepLink === "string" ? payload.deepLink : "";
   const expiresAt = typeof payload.expiresAt === "string" ? payload.expiresAt : "";
   const expiresInSeconds =
     typeof payload.expiresInSeconds === "number" ? payload.expiresInSeconds : 0;
-  const kind =
-    payload.kind === "cashier" || payload.kind === "owner" ? payload.kind : fallbackKind;
   if (!deepLink || !expiresAt) return null;
-  return { deepLink, expiresAt, expiresInSeconds, kind };
-}
-
-function withDefaultRole(role: "owner" | "cashier") {
-  return (row: TelegramRecipient): TelegramRecipient => ({
-    ...row,
-    role: row.role === "cashier" || row.role === "owner" ? row.role : role,
-  });
+  return { deepLink, expiresAt, expiresInSeconds };
 }
 
 function isTelegramRecipient(row: unknown): row is TelegramRecipient {
@@ -673,24 +393,6 @@ function isTelegramRecipient(row: unknown): row is TelegramRecipient {
     typeof value.label === "string" &&
     typeof value.linkedAt === "string"
   );
-}
-
-function isCashierInvite(row: unknown): row is CashierInvite {
-  if (!row || typeof row !== "object") return false;
-  const value = row as Record<string, unknown>;
-  return (
-    typeof value.id === "string" &&
-    typeof value.label === "string" &&
-    typeof value.expiresAt === "string" &&
-    typeof value.createdAt === "string" &&
-    (value.status === "pending" || value.status === "used" || value.status === "expired")
-  );
-}
-
-function inviteStatusLabel(status: CashierInvite["status"]) {
-  if (status === "pending") return "Ожидает подключения";
-  if (status === "used") return "Использовано";
-  return "Истекло";
 }
 
 function formatDate(value: string) {

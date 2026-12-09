@@ -1,4 +1,5 @@
 import {
+  normalizeDishWeight,
   readImageFile,
   SUB_DESCRIPTION_MAX,
   type Category,
@@ -271,12 +272,14 @@ function normalizeMenuState(raw: unknown): MenuState | null {
     const price = Number(item.price);
     const image = typeof item.image === "string" ? item.image.trim() : "";
     if (image && !isAllowedImageRef(image)) return [];
+    const weight = normalizeDishWeight(item.weight);
     return [
       {
         id: item.id,
         categoryId: item.categoryId,
         name: name.slice(0, 120),
         description: typeof item.description === "string" ? item.description.trim().slice(0, 2000) : "",
+        ...(weight ? { weight } : {}),
         price: Number.isFinite(price) && price >= 0 ? Math.min(1_000_000, Math.round(price)) : 0,
         image,
         visible: item.visible !== false,

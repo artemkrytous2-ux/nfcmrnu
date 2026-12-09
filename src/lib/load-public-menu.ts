@@ -125,7 +125,7 @@ async function loadCategories(url: string, key: string, businessId: string) {
 
 async function loadProducts(url: string, key: string, businessId: string) {
   const result = await restGet<PublicProductRow>(url, key, "products", {
-    select: "id, category_id, name, description, price, image_path, sort_order",
+    select: "id, category_id, name, description, price, image_path, weight, sort_order",
     business_id: `eq.${businessId}`,
     is_visible: "eq.true",
     order: "sort_order.asc",

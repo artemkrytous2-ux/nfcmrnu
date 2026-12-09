@@ -12,6 +12,8 @@ export type CabinetCopy = {
   newDish: string;
   editDishAction: string;
   price: string;
+  weight: string;
+  weightPlaceholder: string;
   categoryField: string;
   namePlaceholder: string;
   descriptionPlaceholder: string;
@@ -84,6 +86,8 @@ const food: CabinetCopy = {
   newDish: "Новое блюдо",
   editDishAction: "Редактировать",
   price: "Цена, ₽",
+  weight: "Граммовка / объём",
+  weightPlaceholder: "Например, 250 г или 300 мл",
   categoryField: "Категория",
   namePlaceholder: "Например, Классическая",
   descriptionPlaceholder: "Коротко, что внутри",
@@ -158,6 +162,8 @@ const beauty: CabinetCopy = {
   newDish: "Новая услуга",
   editDishAction: "Редактировать услугу",
   price: "Стоимость, ₽",
+  weight: "Граммовка / объём",
+  weightPlaceholder: "Например, 250 г или 300 мл",
   categoryField: "Категория услуг",
   namePlaceholder: "Например, Стрижка",
   descriptionPlaceholder: "Коротко об услуге",

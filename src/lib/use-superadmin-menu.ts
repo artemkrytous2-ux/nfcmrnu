@@ -163,6 +163,7 @@ export function useSuperadminMenu(businessId: string) {
     id: string | null;
     name: string;
     description: string;
+    weight?: string;
     price: number;
     categoryId: string;
     visible: boolean;

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createId,
+  normalizeDishWeight,
   SUB_DESCRIPTION_MAX,
   type Dish,
   type MenuState,
@@ -26,6 +27,7 @@ type ProductInput = {
   id: string | null;
   name: string;
   description: string;
+  weight?: string;
   price: number;
   categoryId: string;
   visible: boolean;
@@ -211,12 +213,15 @@ export function usePersonalDemoMenu(userId: string) {
       return { ok: false as const, message: "Выберите категорию" };
     }
 
+    const weight = normalizeDishWeight(input.weight);
+
     if (!input.id) {
       const dish: Dish = {
         id: createId(),
         categoryId: input.categoryId,
         name,
         description,
+        ...(weight ? { weight } : {}),
         price: input.price,
         image: "",
         visible: input.visible !== false,
@@ -229,18 +234,20 @@ export function usePersonalDemoMenu(userId: string) {
     if (!menu.dishes.some((dish) => dish.id === input.id)) {
       return { ok: false as const, message: "Блюдо не найдено." };
     }
-    const dishes = menu.dishes.map((dish) =>
-      dish.id === input.id
-        ? {
-            ...dish,
-            categoryId: input.categoryId,
-            name,
-            description,
-            price: input.price,
-            visible: input.visible !== false,
-          }
-        : dish,
-    );
+    const dishes = menu.dishes.map((dish) => {
+      if (dish.id !== input.id) return dish;
+      const next: Dish = {
+        ...dish,
+        categoryId: input.categoryId,
+        name,
+        description,
+        price: input.price,
+        visible: input.visible !== false,
+      };
+      if (weight) next.weight = weight;
+      else delete next.weight;
+      return next;
+    });
     const saved = persist({ ...menu, dishes });
     if (!saved.ok) return { ok: false as const, message: saved.message };
     const dish = saved.value.menu.dishes.find((item) => item.id === input.id);

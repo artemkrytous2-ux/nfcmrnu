@@ -5,7 +5,7 @@ import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { DemoPlanCards } from "@/components/demo-plan-cards";
 import { DishPhoto } from "@/components/dish-photo";
 import { cabinetCopy } from "@/lib/cabinet-copy";
-import { SUB_DESCRIPTION_MAX, type Dish, type Venue } from "@/lib/menu";
+import { DISH_WEIGHT_MAX, SUB_DESCRIPTION_MAX, type Dish, type Venue } from "@/lib/menu";
 import { menuThemeChoices, menuThemeClass, type MenuTheme } from "@/lib/menu-theme";
 import { formatPhone } from "@/lib/order";
 import { menuPhotoUrl } from "@/lib/photos";
@@ -21,6 +21,7 @@ type Draft = {
   id: string | null;
   name: string;
   description: string;
+  weight: string;
   price: string;
   image: string;
   categoryId: string;
@@ -48,6 +49,7 @@ const emptyDraft = (categoryId: string): Draft => ({
   id: null,
   name: "",
   description: "",
+  weight: "",
   price: "",
   image: "",
   categoryId,
@@ -155,6 +157,7 @@ export function DemoEditor({
       id: dish.id,
       name: dish.name,
       description: dish.description,
+      weight: dish.weight ?? "",
       price: String(dish.price),
       image: dish.image,
       categoryId: dish.categoryId,
@@ -199,6 +202,7 @@ export function DemoEditor({
       id: activeDraft.id,
       name: activeDraft.name,
       description: activeDraft.description,
+      weight: activeDraft.weight,
       price: Number.isFinite(price) ? Math.round(price) : Number.NaN,
       categoryId: activeDraft.categoryId,
       visible: activeDraft.visible,
@@ -481,6 +485,18 @@ export function DemoEditor({
                 value={activeDraft.description}
                 onChange={(event) => setDraft({ ...activeDraft, description: event.target.value })}
                 className="min-h-24 w-full resize-y rounded-2xl border border-line bg-background px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted/70 focus:border-accent/60"
+              />
+            </Field>
+            <Field label={copy.weight}>
+              <input
+                value={activeDraft.weight}
+                maxLength={DISH_WEIGHT_MAX}
+                onChange={(event) =>
+                  setDraft({ ...activeDraft, weight: event.target.value.slice(0, DISH_WEIGHT_MAX) })
+                }
+                className={fieldClass}
+                placeholder={copy.weightPlaceholder}
+                autoComplete="off"
               />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">

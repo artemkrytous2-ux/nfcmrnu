@@ -9,7 +9,7 @@ import {
   type ActivationPlanCode,
 } from "@/lib/activation-plans";
 import { businessKind, type BusinessKind } from "@/lib/business-kind";
-import { SUB_DESCRIPTION_MAX } from "@/lib/menu";
+import { normalizeDishWeight, SUB_DESCRIPTION_MAX } from "@/lib/menu";
 import { menuTheme, type MenuTheme } from "@/lib/menu-theme";
 import { pwaNameFromValue, storedPwaName } from "@/lib/pwa-settings";
 import { applySubscriptionChange } from "@/lib/subscription-lifecycle";
@@ -85,6 +85,7 @@ type DemoMenu = {
     categoryId: string;
     name: string;
     description: string;
+    weight?: string;
     price: number;
     image: string;
     visible: boolean;
@@ -549,6 +550,7 @@ async function ensureProducts(
         category_id: categoryId,
         name,
         description: clip(dish.description, 2000),
+        weight: normalizeDishWeight(dish.weight) ?? "",
         price,
         image_path: "",
         is_visible: dish.visible !== false,
@@ -797,11 +799,13 @@ function parseDemoPayload(raw: unknown): ParsedPayload | null {
           if (typeof dish.id !== "string" || typeof dish.categoryId !== "string" || typeof dish.name !== "string") {
             return null;
           }
+          const weight = normalizeDishWeight(dish.weight);
           return {
             id: dish.id,
             categoryId: dish.categoryId,
             name: dish.name,
             description: typeof dish.description === "string" ? dish.description : "",
+            ...(weight ? { weight } : {}),
             price: typeof dish.price === "number" ? dish.price : 0,
             image: typeof dish.image === "string" ? dish.image : "",
             visible: dish.visible !== false,

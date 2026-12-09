@@ -32,10 +32,31 @@ export type Dish = {
   categoryId: string;
   name: string;
   description: string;
+  /** Optional portion size for display, e.g. `250 г` / `300 мл`. Omit when empty. */
+  weight?: string;
   price: number;
   image: string;
   visible: boolean;
 };
+
+/** Max stored/display length for dish weight/volume labels. */
+export const DISH_WEIGHT_MAX = 32;
+
+/**
+ * Normalize an optional weight/volume label for Dish.
+ * Returns undefined when empty — callers should omit the field rather than invent values.
+ */
+export function normalizeDishWeight(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim().replace(/\s+/g, " ");
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, DISH_WEIGHT_MAX);
+}
+
+/** DB/storage form: empty string when unset (products.weight NOT NULL DEFAULT ''). */
+export function dishWeightForStorage(value: unknown): string {
+  return normalizeDishWeight(value) ?? "";
+}
 
 export type MenuState = {
   venue: Venue;

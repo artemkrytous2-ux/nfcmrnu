@@ -85,7 +85,7 @@ export function usePublicMenu(slug: string, initial?: PublicMenuData | null) {
           .order("sort_order", { ascending: true }),
         supabase
           .from("products")
-          .select("id, category_id, name, description, price, image_path, sort_order")
+          .select("id, category_id, name, description, price, image_path, weight, sort_order")
           .eq("business_id", venue.id)
           .eq("is_visible", true)
           .order("sort_order", { ascending: true }),

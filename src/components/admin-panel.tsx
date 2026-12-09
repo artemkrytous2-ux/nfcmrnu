@@ -19,7 +19,14 @@ import {
   panelShellClass,
   panelTextareaClass,
 } from "@/components/admin-ui";
-import { formatPrice, readImageFile, SUB_DESCRIPTION_MAX, type Dish, type Venue } from "@/lib/menu";
+import {
+  DISH_WEIGHT_MAX,
+  formatPrice,
+  readImageFile,
+  SUB_DESCRIPTION_MAX,
+  type Dish,
+  type Venue,
+} from "@/lib/menu";
 import { formatPhone } from "@/lib/order";
 import { menuPhotoUrl } from "@/lib/photos";
 import { useSuperadminMenu } from "@/lib/use-superadmin-menu";
@@ -43,6 +50,7 @@ type Draft = {
   id: string | null;
   name: string;
   description: string;
+  weight: string;
   price: string;
   image: string;
   categoryId: string;
@@ -84,6 +92,7 @@ const emptyDraft = (categoryId: string): Draft => ({
   id: null,
   name: "",
   description: "",
+  weight: "",
   price: "",
   image: "",
   categoryId,
@@ -420,6 +429,7 @@ function MenuEditor({
       id: dish.id,
       name: dish.name,
       description: dish.description,
+      weight: dish.weight ?? "",
       price: String(dish.price),
       image: dish.image,
       categoryId: dish.categoryId,
@@ -539,6 +549,7 @@ function MenuEditor({
       id: activeDraft.id,
       name,
       description: activeDraft.description,
+      weight: activeDraft.weight,
       price,
       categoryId: activeDraft.categoryId,
       visible: activeDraft.visible,
@@ -560,6 +571,7 @@ function MenuEditor({
           id: result.dish.id,
           name: result.dish.name,
           description: result.dish.description,
+          weight: result.dish.weight ?? "",
           price: String(result.dish.price),
           image: activeDraft.image,
           categoryId: result.dish.categoryId,
@@ -578,7 +590,14 @@ function MenuEditor({
     setPendingPhoto(null);
     setMessage(activeDraft.id ? copy.dishSaved : copy.dishAdded);
     if (presentation === "owner" || !activeDraft.id) setDraft(null);
-    else setDraft({ ...activeDraft, ...result.dish, price: String(result.dish.price) });
+    else {
+      setDraft({
+        ...activeDraft,
+        ...result.dish,
+        weight: result.dish.weight ?? "",
+        price: String(result.dish.price),
+      });
+    }
   };
 
   const toggleDish = async (dish: Dish) => {
@@ -902,6 +921,18 @@ function MenuEditor({
                   onChange={(event) => setDraft({ ...activeDraft, description: event.target.value })}
                   className={panelTextareaClass}
                   placeholder={copy.descriptionPlaceholder}
+                />
+              </Field>
+              <Field label={copy.weight}>
+                <input
+                  value={activeDraft.weight}
+                  maxLength={DISH_WEIGHT_MAX}
+                  onChange={(event) =>
+                    setDraft({ ...activeDraft, weight: event.target.value.slice(0, DISH_WEIGHT_MAX) })
+                  }
+                  className={fieldClass}
+                  placeholder={copy.weightPlaceholder}
+                  autoComplete="off"
                 />
               </Field>
               <div className="grid gap-4 sm:grid-cols-2">

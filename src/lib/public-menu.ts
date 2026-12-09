@@ -1,5 +1,5 @@
 import { businessKind, type BusinessKind } from "@/lib/business-kind";
-import { SUB_DESCRIPTION_MAX, type MenuState } from "@/lib/menu";
+import { normalizeDishWeight, SUB_DESCRIPTION_MAX, type MenuState } from "@/lib/menu";
 import { menuTheme, type MenuTheme } from "@/lib/menu-theme";
 
 export type PublicMenuData = {
@@ -44,6 +44,8 @@ export type PublicProductRow = {
   price: number;
   image_path: string;
   sort_order: number;
+  /** Portion label from products.weight (`250 г`, `300 мл`, …). Empty = omit on Dish. */
+  weight?: string | null;
 };
 
 export const PUBLIC_MENU_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -83,15 +85,19 @@ export function buildPublicMenuData(
   const dishes = productRows
     .filter((product) => product.id && product.name.trim() && categoryIds.has(product.category_id))
     .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "ru"))
-    .map((product) => ({
-      id: product.id,
-      categoryId: product.category_id,
-      name: product.name.trim(),
-      description: product.description?.trim() ?? "",
-      price: Number.isFinite(Number(product.price)) ? Math.round(Number(product.price)) : 0,
-      image: product.image_path ?? "",
-      visible: true,
-    }));
+    .map((product) => {
+      const weight = normalizeDishWeight(product.weight);
+      return {
+        id: product.id,
+        categoryId: product.category_id,
+        name: product.name.trim(),
+        description: product.description?.trim() ?? "",
+        ...(weight ? { weight } : {}),
+        price: Number.isFinite(Number(product.price)) ? Math.round(Number(product.price)) : 0,
+        image: product.image_path ?? "",
+        visible: true,
+      };
+    });
 
   return {
     slug,

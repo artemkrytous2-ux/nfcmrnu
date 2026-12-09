@@ -58,12 +58,14 @@ create table public.products (
   description text not null default '',
   price integer not null check (price >= 0 and price <= 1000000),
   image_path text not null default '',
+  weight text not null default '',
   is_visible boolean not null default true,
   sort_order integer not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint products_description_length check (char_length(description) <= 2000),
-  constraint products_image_path_length check (char_length(image_path) <= 240)
+  constraint products_image_path_length check (char_length(image_path) <= 240),
+  constraint products_weight_length check (char_length(weight) <= 32)
 );
 
 create table public.orders (

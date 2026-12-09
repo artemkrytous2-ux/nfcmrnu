@@ -1,7 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { readImageBlob, SUB_DESCRIPTION_MAX, type Dish, type MenuState, type Venue } from "@/lib/menu";
+import {
+  dishWeightForStorage,
+  normalizeDishWeight,
+  readImageBlob,
+  SUB_DESCRIPTION_MAX,
+  type Dish,
+  type MenuState,
+  type Venue,
+} from "@/lib/menu";
 import { businessKind, isMissingKindColumn, type BusinessKind } from "@/lib/business-kind";
 import { cabinetCopy } from "@/lib/cabinet-copy";
 import { isMissingThemeColumn, menuTheme, menuThemes, type MenuTheme } from "@/lib/menu-theme";
@@ -103,12 +111,14 @@ type ProductRow = {
   image_path: string;
   is_visible: boolean;
   sort_order: number;
+  weight?: string | null;
 };
 
 type ProductInput = {
   id: string | null;
   name: string;
   description: string;
+  weight?: string;
   price: number;
   categoryId: string;
   visible: boolean;
@@ -176,7 +186,7 @@ export function useOwnerMenu(businessId: string) {
           .order("sort_order", { ascending: true }),
         supabase
           .from("products")
-          .select("id, category_id, name, description, price, image_path, is_visible, sort_order")
+          .select("id, category_id, name, description, price, image_path, weight, is_visible, sort_order")
           .eq("business_id", venue.id)
           .order("sort_order", { ascending: true }),
         loadPaymentSettingsRow(supabase, venue.id),
@@ -583,6 +593,7 @@ export function useOwnerMenu(businessId: string) {
       category_id: category.id,
       name,
       description,
+      weight: dishWeightForStorage(input.weight),
       price,
       is_visible: input.visible,
     };
@@ -601,7 +612,7 @@ export function useOwnerMenu(businessId: string) {
       const { data, error } = await owned.supabase
         .from("products")
         .insert({ ...values, business_id: owned.businessId, sort_order: sortOrder })
-        .select("id, category_id, name, description, price, image_path, is_visible, sort_order")
+        .select("id, category_id, name, description, price, image_path, weight, is_visible, sort_order")
         .maybeSingle();
       const created = data as ProductRow | null;
       if (error || !created?.id) return { ok: false as const, message: productErrorMessage(error, copy) };
@@ -615,7 +626,7 @@ export function useOwnerMenu(businessId: string) {
       .update(values)
       .eq("id", input.id)
       .eq("business_id", owned.businessId)
-      .select("id, category_id, name, description, price, image_path, is_visible, sort_order")
+      .select("id, category_id, name, description, price, image_path, weight, is_visible, sort_order")
       .maybeSingle();
     const saved = data as ProductRow | null;
     if (error || !saved || saved.id !== input.id) return { ok: false as const, message: productErrorMessage(error, copy) };
@@ -1339,11 +1350,13 @@ async function ownedBusiness(businessId: string) {
 }
 
 function dishFromRow(product: ProductRow): Dish {
+  const weight = normalizeDishWeight(product.weight);
   return {
     id: product.id,
     categoryId: product.category_id,
     name: product.name.trim(),
     description: product.description?.trim() ?? "",
+    ...(weight ? { weight } : {}),
     price: Number.isInteger(product.price) ? product.price : Math.round(Number(product.price)),
     image: product.image_path ?? "",
     visible: product.is_visible !== false,

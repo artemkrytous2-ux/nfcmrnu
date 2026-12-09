@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { businessKind, isMissingKindColumn } from "@/lib/business-kind";
-import { SUB_DESCRIPTION_MAX } from "@/lib/menu";
+import { dishWeightForStorage, normalizeDishWeight, SUB_DESCRIPTION_MAX } from "@/lib/menu";
 import { isMissingThemeColumn, menuTheme, menuThemes, type MenuTheme } from "@/lib/menu-theme";
 import { formatPhone, phoneDigits } from "@/lib/order";
 import { isMissingPwaColumn, pwaNameFromValue, reportPwaIconError, storedPwaName } from "@/lib/pwa-settings";
@@ -27,7 +27,7 @@ export async function loadSuperadminMenu(supabase: SupabaseClient, businessId: s
       .order("sort_order", { ascending: true }),
     supabase
       .from("products")
-      .select("id, category_id, name, description, price, image_path, is_visible, sort_order")
+      .select("id, category_id, name, description, price, image_path, weight, is_visible, sort_order")
       .eq("business_id", businessId)
       .order("sort_order", { ascending: true }),
   ]);
@@ -203,7 +203,14 @@ export async function saveSuperadminProduct(
     .maybeSingle();
   if (categoryError || category?.id !== categoryId) return fail("Выберите категорию своего заведения.");
 
-  const values = { category_id: categoryId, name, description, price, is_visible: visible };
+  const values = {
+    category_id: categoryId,
+    name,
+    description,
+    weight: dishWeightForStorage(input.weight),
+    price,
+    is_visible: visible,
+  };
   if (!id) {
     const { data: latest, error: orderError } = await supabase
       .from("products")
@@ -217,7 +224,7 @@ export async function saveSuperadminProduct(
     const { data, error } = await supabase
       .from("products")
       .insert({ ...values, business_id: businessId, sort_order: sortOrder })
-      .select("id, category_id, name, description, price, image_path, is_visible")
+      .select("id, category_id, name, description, price, image_path, weight, is_visible")
       .maybeSingle();
     if (error || !data?.id) return fail(productError(error));
     return { ok: true as const, dish: dishFromRow(data) };
@@ -228,7 +235,7 @@ export async function saveSuperadminProduct(
     .update(values)
     .eq("id", id)
     .eq("business_id", businessId)
-    .select("id, category_id, name, description, price, image_path, is_visible")
+    .select("id, category_id, name, description, price, image_path, weight, is_visible")
     .maybeSingle();
   if (error || data?.id !== id) return fail(productError(error));
   return { ok: true as const, dish: dishFromRow(data) };
@@ -684,12 +691,15 @@ function dishFromRow(row: {
   price: number;
   image_path: string | null;
   is_visible: boolean;
+  weight?: string | null;
 }) {
+  const weight = normalizeDishWeight(row.weight);
   return {
     id: row.id,
     categoryId: row.category_id,
     name: row.name.trim(),
     description: row.description?.trim() ?? "",
+    ...(weight ? { weight } : {}),
     price: Number.isInteger(row.price) ? row.price : Math.round(Number(row.price)),
     image: row.image_path ?? "",
     visible: row.is_visible !== false,

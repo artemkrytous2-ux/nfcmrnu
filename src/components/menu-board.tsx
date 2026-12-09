@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type KeyboardEvent } from "react";
 import { DishPhoto } from "@/components/dish-photo";
 import { AddDishButton, OrderCart } from "@/components/order-cart";
 import { formatPrice, type Dish, type MenuState } from "@/lib/menu";
@@ -24,6 +24,8 @@ export function MenuBoard({
   const [categoryId, setCategoryId] = useState("");
   /** Categories the guest already opened — stay mounted (hidden) so photos are not remounted. */
   const [visitedCategoryIds, setVisitedCategoryIds] = useState<string[]>([]);
+  /** At most one expanded dish card in the active menu grid. */
+  const [expandedDishId, setExpandedDishId] = useState<string | null>(null);
 
   const visibleDishes = useMemo(
     () => menu?.dishes.filter((dish) => dish.visible) ?? [],
@@ -69,8 +71,20 @@ export function MenuBoard({
 
   const selectCategory = (id: string) => {
     setCategoryId(id);
+    setExpandedDishId(null);
     setVisitedCategoryIds((current) => (current.includes(id) ? current : [...current, id]));
   };
+
+  const toggleDishExpanded = (dishId: string) => {
+    setExpandedDishId((current) => (current === dishId ? null : dishId));
+  };
+
+  /** Ignore a stale expand id if it is not in the visible category (e.g. after menu reload). */
+  const activeExpandedDishId = useMemo(() => {
+    if (!expandedDishId || !resolvedCategoryId) return null;
+    const dishes = dishesByCategory.get(resolvedCategoryId) ?? [];
+    return dishes.some((dish) => dish.id === expandedDishId) ? expandedDishId : null;
+  }, [expandedDishId, resolvedCategoryId, dishesByCategory]);
 
   const ordersEnabled = menu?.venue.orderEnabled !== false;
   const callHref =
@@ -193,42 +207,23 @@ export function MenuBoard({
               return (
                 <ul
                   key={category.id}
-                  className="grid grid-cols-2 gap-3"
+                  className="grid grid-cols-2 items-start gap-3"
                   hidden={!isActive}
                   aria-hidden={!isActive}
                   role="tabpanel"
                 >
                   {categoryDishes.map((dish) => (
-                    <li key={dish.id} className="flex flex-col rounded-[22px] bg-card p-2">
-                      <DishPhoto
-                        src={menuPhotoUrl(dish.image)}
-                        alt={dish.name}
-                        className="aspect-[1.05/1] rounded-[16px]"
-                        sizes="(max-width: 440px) 50vw, 210px"
-                        priority={priorityDishIds.has(dish.id)}
-                      />
-                      <div className="flex flex-1 flex-col px-1.5 pt-3 pb-1.5">
-                        <h3 className="text-[13px] leading-[1.15] font-extrabold tracking-[0.01em] uppercase">
-                          {dish.name}
-                        </h3>
-                        {dish.description ? (
-                          <p className="mt-1.5 line-clamp-3 text-[12px] leading-4 text-muted">
-                            {dish.description}
-                          </p>
-                        ) : null}
-                        <div className="mt-auto flex items-center justify-between gap-2 pt-3">
-                          <p className="text-[15px] font-semibold">{formatPrice(dish.price)}</p>
-                          {ordersEnabled ? (
-                            <AddDishButton
-                              quantity={cart.quantities[dish.id] ?? 0}
-                              onAdd={() => cart.add(dish.id)}
-                              onChange={(quantity) => cart.setQuantity(dish.id, quantity)}
-                              appearance="plus"
-                            />
-                          ) : null}
-                        </div>
-                      </div>
-                    </li>
+                    <DishCard
+                      key={dish.id}
+                      dish={dish}
+                      expanded={activeExpandedDishId === dish.id}
+                      ordersEnabled={ordersEnabled}
+                      priority={priorityDishIds.has(dish.id)}
+                      quantity={cart.quantities[dish.id] ?? 0}
+                      onToggle={() => toggleDishExpanded(dish.id)}
+                      onAdd={() => cart.add(dish.id)}
+                      onQuantity={(quantity) => cart.setQuantity(dish.id, quantity)}
+                    />
                   ))}
                 </ul>
               );
@@ -260,5 +255,126 @@ export function MenuBoard({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function DishCard({
+  dish,
+  expanded,
+  ordersEnabled,
+  priority,
+  quantity,
+  onToggle,
+  onAdd,
+  onQuantity,
+}: {
+  dish: Dish;
+  expanded: boolean;
+  ordersEnabled: boolean;
+  priority: boolean;
+  quantity: number;
+  onToggle: () => void;
+  onAdd: () => void;
+  onQuantity: (quantity: number) => void;
+}) {
+  const description = dish.description.trim();
+  const canExpand = description.length > 0;
+
+  const onExpandClick = () => {
+    if (!canExpand) return;
+    onToggle();
+  };
+
+  const onExpandKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (!canExpand) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onToggle();
+    }
+  };
+
+  return (
+    <li className="min-w-0">
+      <article
+        className={`flex h-full flex-col rounded-[22px] bg-card p-2 transition-shadow duration-300 ${
+          expanded ? "ring-1 ring-line/80" : ""
+        }`}
+      >
+        {/*
+          Expand control is ONLY photo + title + description.
+          Cart controls stay outside so we never nest <button> inside role="button"
+          (that broke hit-testing / click activation in local guest menu).
+        */}
+        <div
+          role={canExpand ? "button" : undefined}
+          tabIndex={canExpand ? 0 : undefined}
+          aria-expanded={canExpand ? expanded : undefined}
+          aria-label={
+            canExpand
+              ? expanded
+                ? `${dish.name}, скрыть описание`
+                : `${dish.name}, показать полное описание`
+              : undefined
+          }
+          className={`min-w-0 outline-none ${
+            canExpand ? "cursor-pointer focus-visible:ring-2 focus-visible:ring-accent/50" : ""
+          }`}
+          onClick={onExpandClick}
+          onKeyDown={onExpandKeyDown}
+        >
+          {/* pointer-events-none: clicks hit this control, not Next/Image internals */}
+          <div className={canExpand ? "pointer-events-none" : undefined}>
+            <DishPhoto
+              src={menuPhotoUrl(dish.image)}
+              alt={dish.name}
+              className="aspect-[1.05/1] rounded-[16px]"
+              sizes="(max-width: 440px) 50vw, 210px"
+              priority={priority}
+            />
+          </div>
+          <div className="px-1.5 pt-3">
+            <h3 className="text-[13px] leading-[1.15] font-extrabold tracking-[0.01em] uppercase">
+              {dish.name}
+            </h3>
+            {canExpand ? (
+              <div
+                className={`mt-1.5 grid transition-[grid-template-rows] duration-300 ease-out ${
+                  expanded ? "grid-rows-[1fr]" : "grid-rows-[auto]"
+                }`}
+              >
+                <div className="min-h-0 overflow-hidden">
+                  <p
+                    className={`text-[12px] leading-4 text-muted transition-[max-height] duration-300 ease-out ${
+                      expanded
+                        ? "max-h-[min(40rem,70vh)] whitespace-pre-wrap break-words"
+                        : "line-clamp-3 max-h-12"
+                    }`}
+                  >
+                    {description}
+                  </p>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="mt-auto flex items-center justify-between gap-2 px-1.5 pt-3 pb-1.5">
+          <div className="min-w-0">
+            <p className="text-[15px] font-semibold">{formatPrice(dish.price)}</p>
+            {dish.weight?.trim() ? (
+              <p className="mt-0.5 text-[11px] leading-tight text-muted">{dish.weight.trim()}</p>
+            ) : null}
+          </div>
+          {ordersEnabled ? (
+            <AddDishButton
+              quantity={quantity}
+              onAdd={onAdd}
+              onChange={onQuantity}
+              appearance="plus"
+            />
+          ) : null}
+        </div>
+      </article>
+    </li>
   );
 }

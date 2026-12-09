@@ -366,12 +366,40 @@ async function loadOrderItems(admin: SupabaseClient, orderId: string): Promise<O
   }));
 }
 
+/** Status markers flanking (NFCMENU) in cashier Telegram copy. */
+export type CashierOrderStatusMarker = "🔴" | "🟡" | "🟢" | "✅";
+
 /**
- * Leading issue indicator for cashier Telegram copy.
- * 🟢 only for issued; 🔴 for new / accepted / done (ready but not handed out) / other.
+ * Single source of truth for Telegram order status markers.
+ * new → 🔴, accepted (Готовится) → 🟡, done (Готов) → 🟢, issued (Выдан) → ✅.
+ * cancelled / unknown → 🔴.
  */
-export function cashierOrderIssueIndicator(status: string): "🟢" | "🔴" {
-  return status.trim().toLowerCase() === "issued" ? "🟢" : "🔴";
+export function cashierOrderStatusMarker(status: string): CashierOrderStatusMarker {
+  const value = status.trim().toLowerCase();
+  if (value === "accepted") return "🟡";
+  if (value === "done") return "🟢";
+  if (value === "issued") return "✅";
+  return "🔴";
+}
+
+/** @deprecated Prefer cashierOrderStatusMarker — kept as alias for existing imports/checks. */
+export function cashierOrderIssueIndicator(status: string): CashierOrderStatusMarker {
+  return cashierOrderStatusMarker(status);
+}
+
+/** Brand line: «🔴 (NFCMENU) 🔴» (markers on both sides). */
+export function cashierOrderBrandLine(status: string): string {
+  const marker = cashierOrderStatusMarker(status);
+  return `${marker} (NFCMENU) ${marker}`;
+}
+
+/** Status headline under the brand line (order # code, no UUID). */
+export function cashierOrderStatusHeadline(status: string, orderCode: string): string {
+  const value = status.trim().toLowerCase();
+  if (value === "accepted") return `Готовится #${orderCode}`;
+  if (value === "done") return `Готов #${orderCode}`;
+  if (value === "issued") return `Выдан #${orderCode}`;
+  return `Новый заказ #${orderCode}`;
 }
 
 /** Pure formatter for order Telegram text (exported for isolation checks). */
@@ -385,10 +413,10 @@ export function formatOrderMessage(
   const code = shortOrderCode(order.id);
   const lines: string[] = [];
   const venue = clip(venueName.trim() || "Заведение", 80);
-  // Indicator must be the first characters of the message (before venue / order #).
-  lines.push(cashierOrderIssueIndicator(order.status));
+  // Brand markers must be the first line (before venue / order #).
+  lines.push(cashierOrderBrandLine(order.status));
   lines.push(`🏪 Заведение: ${venue}`);
-  lines.push(`NFCMENU · новый заказ #${code}`);
+  lines.push(cashierOrderStatusHeadline(order.status, code));
   if (recipientLabel.trim()) lines.push(`Чат: ${clip(recipientLabel.trim(), 80)}`);
   lines.push(`Самовывоз: ${pickupLabel(order.pickup, order.pickup_time)}`);
   lines.push(`Гость: ${clip(order.customer_name, 80)}`);
@@ -430,8 +458,8 @@ export function formatCancelOrderMessage(
   const code = shortOrderCode(order.id);
   const lines: string[] = [];
   const venue = clip(venueName.trim() || "Заведение", 80);
-  // Cancelled is not issued → red indicator (same rule as non-issued statuses).
-  lines.push(cashierOrderIssueIndicator(order.status));
+  // Cancelled → red brand markers (same rule as new / unknown).
+  lines.push(cashierOrderBrandLine(order.status));
   lines.push(`🏪 Заведение: ${venue}`);
   lines.push(`❌ Заказ №${code} отменён клиентом`);
   lines.push("");
@@ -448,7 +476,7 @@ export function formatCancelOrderMessage(
 
 /**
  * Rebuild cashier order message body after status changes (acc / rdy / iss).
- * Uses current DB status so done→issued flips 🔴→🟢 on editMessageText.
+ * Uses current DB status so markers flip 🔴→🟡→🟢→✅ on editMessageText.
  */
 export async function buildCashierOrderTelegramText(
   admin: SupabaseClient,

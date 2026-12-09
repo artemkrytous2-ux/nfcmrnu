@@ -51,7 +51,7 @@ const items = [
 ];
 
 const cancelText = formatCancelOrderMessage(order, items, "Кафе Альфа");
-assert(cancelText.startsWith("🔴\n"), "cancel starts with red indicator");
+assert(cancelText.startsWith("🔴 (NFCMENU) 🔴\n"), "cancel starts with red brand");
 assert(cancelText.includes("🏪 Заведение: Кафе Альфа"), "venue line");
 assert(cancelText.includes("❌ Заказ №"), "cancel header");
 assert(cancelText.includes("отменён клиентом"), "cancel phrase");
@@ -68,8 +68,8 @@ const createText = formatOrderMessage(
   null,
   "Кафе Альфа",
 );
-assert(createText.startsWith("🔴\n"), "create starts with red indicator");
-assert(createText.includes("новый заказ"), "create template distinct");
+assert(createText.startsWith("🔴 (NFCMENU) 🔴\n"), "create starts with red brand");
+assert(createText.includes("Новый заказ #"), "create template distinct");
 assert(cancelText !== createText, "cancel ≠ create");
 
 const kbCancelled = buildOrderInlineKeyboard(order.id, {

@@ -215,7 +215,7 @@ async function handleCashierCallback(admin: SupabaseClient, callback: CallbackQu
   }
 
   const nextMarkup = await resolveNextKeyboard(admin, result);
-  // Refresh body so issue indicator tracks status (🔴 → 🟢 on issued).
+  // Refresh body so brand markers track status (🔴 → 🟡 → 🟢 → ✅).
   const nextText = await buildCashierOrderTelegramText(admin, result.orderId);
   if (nextText) {
     await editTelegramMessageText(callback.chatId, callback.messageId, nextText, {

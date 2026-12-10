@@ -1,14 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { AuthFrame, authFieldClass, authPrimaryButton } from "@/components/auth-frame";
+import Link from "next/link";
+import { authFieldClass, authPrimaryButton, authSecondaryLink } from "@/components/auth-frame";
 import { PasswordField } from "@/components/password-field";
 import { KassaInstallPrompt } from "@/components/kassa-install-prompt";
 import { KassaOrders } from "@/components/kassa-orders";
 import { KassaPushOptIn } from "@/components/kassa-push-optin";
 import { KassaPwaRegister } from "@/components/kassa-pwa-register";
 import { unsubscribeKassaPush } from "@/lib/kassa-push-client";
+import { ensureKassaSession } from "@/lib/kassa-session";
 import { getKassaSupabase } from "@/lib/kassa-supabase";
 
 type CashierView = {
@@ -24,6 +26,11 @@ type Phase =
   | { kind: "ready"; cashier: CashierView }
   | { kind: "error"; message: string };
 
+/**
+ * Cashier gate — login chrome mirrors OwnerGate (/admin) exactly
+ * (`panel-card`, authFieldClass, authPrimaryButton, centered min-h-dvh).
+ * Session: supabase-js persistSession + storageKey `nfcmenu-kassa-auth`.
+ */
 export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string } = {}) {
   const [phase, setPhase] = useState<Phase>({ kind: "checking" });
   const [slug, setSlug] = useState("");
@@ -31,55 +38,105 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
   const [password, setPassword] = useState("");
   const [formError, setFormError] = useState("");
   const [pending, setPending] = useState(false);
+  const readyUserId = useRef<string | null>(null);
+  const probeSeq = useRef(0);
 
-  const applySession = useCallback(async (session: Session | null) => {
-    if (!session?.access_token) {
-      setPhase({ kind: "signedOut" });
-      return;
-    }
+  const probeCashierSession = useCallback(async (session: Session | null, opts?: { softNetwork?: boolean }) => {
+    const seq = ++probeSeq.current;
+    let current = session;
+    let refreshedOnce = false;
 
-    try {
-      const response = await fetch("/api/kassa/session", {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-        cache: "no-store",
-      });
-      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    while (true) {
+      if (!current?.access_token) {
+        readyUserId.current = null;
+        setPhase({ kind: "signedOut" });
+        return;
+      }
 
-      if (response.status === 403 && payload?.status === "disabled") {
+      try {
+        const response = await fetch("/api/kassa/session", {
+          headers: { Authorization: `Bearer ${current.access_token}` },
+          cache: "no-store",
+        });
+        if (seq !== probeSeq.current) return;
+
+        const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+
+        if (response.status === 403 && payload?.status === "disabled") {
+          readyUserId.current = null;
+          setPhase({
+            kind: "disabled",
+            message:
+              typeof payload.message === "string"
+                ? payload.message
+                : "Аккаунт кассира отключён. Обратитесь к владельцу заведения.",
+          });
+          return;
+        }
+
+        // Stale JWT: refresh once, then re-probe — do not wipe storage yet.
+        if (response.status === 401 && !refreshedOnce) {
+          const { data, error } = await getKassaSupabase().auth.refreshSession();
+          if (seq !== probeSeq.current) return;
+          if (!error && data.session?.access_token) {
+            refreshedOnce = true;
+            current = data.session;
+            continue;
+          }
+          readyUserId.current = null;
+          setPhase({ kind: "signedOut" });
+          return;
+        }
+
+        if (response.status === 401) {
+          readyUserId.current = null;
+          setPhase({ kind: "signedOut" });
+          return;
+        }
+
+        if (!response.ok || !payload || payload.ok !== true) {
+          // Network / 5xx: keep tokens; show recoverable error (PWA offline-ish).
+          if (opts?.softNetwork || response.status >= 500 || response.status === 0) {
+            setPhase({
+              kind: "error",
+              message: "Не удалось проверить сессию. Проверьте интернет и обновите страницу.",
+            });
+            return;
+          }
+          readyUserId.current = null;
+          setPhase({ kind: "signedOut" });
+          return;
+        }
+
+        if (
+          typeof payload.login !== "string" ||
+          typeof payload.displayName !== "string" ||
+          typeof payload.venueName !== "string"
+        ) {
+          readyUserId.current = null;
+          setPhase({ kind: "signedOut" });
+          return;
+        }
+
+        readyUserId.current = current.user.id;
         setPhase({
-          kind: "disabled",
-          message:
-            typeof payload.message === "string"
-              ? payload.message
-              : "Аккаунт кассира отключён. Обратитесь к владельцу заведения.",
+          kind: "ready",
+          cashier: {
+            login: payload.login,
+            displayName: payload.displayName,
+            venueName: payload.venueName,
+          },
+        });
+        return;
+      } catch {
+        if (seq !== probeSeq.current) return;
+        // Do not signOut on transport errors — session stays in localStorage.
+        setPhase({
+          kind: "error",
+          message: "Не удалось проверить сессию. Проверьте интернет и обновите страницу.",
         });
         return;
       }
-
-      if (!response.ok || !payload || payload.ok !== true) {
-        setPhase({ kind: "signedOut" });
-        return;
-      }
-
-      if (
-        typeof payload.login !== "string" ||
-        typeof payload.displayName !== "string" ||
-        typeof payload.venueName !== "string"
-      ) {
-        setPhase({ kind: "signedOut" });
-        return;
-      }
-
-      setPhase({
-        kind: "ready",
-        cashier: {
-          login: payload.login,
-          displayName: payload.displayName,
-          venueName: payload.venueName,
-        },
-      });
-    } catch {
-      setPhase({ kind: "error", message: "Не удалось проверить сессию кассы" });
     }
   }, []);
 
@@ -96,25 +153,33 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
         return;
       }
 
-      void supabase.auth.getSession().then(({ data }) => {
-        if (!active) return;
-        void applySession(data.session);
-      });
-
+      // Prefer auth state machine (INITIAL_SESSION) so we don't treat "not hydrated yet" as logged out.
       const { data } = supabase.auth.onAuthStateChange((event, session) => {
         if (!active) return;
+
         if (event === "SIGNED_OUT") {
+          readyUserId.current = null;
           setPhase({ kind: "signedOut" });
           return;
         }
-        if (event === "TOKEN_REFRESHED" || event === "SIGNED_IN" || event === "INITIAL_SESSION") {
-          void applySession(session);
-        }
-        if (event === "USER_UPDATED") {
-          void applySession(session);
+
+        if (
+          event === "INITIAL_SESSION" ||
+          event === "SIGNED_IN" ||
+          event === "TOKEN_REFRESHED" ||
+          event === "USER_UPDATED"
+        ) {
+          void probeCashierSession(session, { softNetwork: true });
         }
       });
       unsubscribe = () => data.subscription.unsubscribe();
+
+      // Fallback if INITIAL_SESSION was already emitted before subscribe.
+      void ensureKassaSession().then((session) => {
+        if (!active) return;
+        if (readyUserId.current) return;
+        void probeCashierSession(session, { softNetwork: true });
+      });
     }, 0);
 
     return () => {
@@ -122,7 +187,7 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
       window.clearTimeout(timer);
       unsubscribe?.();
     };
-  }, [applySession]);
+  }, [probeCashierSession]);
 
   const signIn = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -157,18 +222,26 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
         return;
       }
 
-      const { error } = await getKassaSupabase().auth.setSession({
+      const { data, error } = await getKassaSupabase().auth.setSession({
         access_token: session.access_token,
         refresh_token: session.refresh_token,
       });
-      if (error) {
+      if (error || !data.session) {
         setFormError("Не удалось сохранить сессию");
         setPending(false);
         return;
       }
 
+      // Confirm persistence before leaving the form (PWA cold start relies on this write).
+      const verified = await ensureKassaSession();
+      if (!verified?.access_token) {
+        setFormError("Сессия не сохранилась на устройстве. Разрешите хранение данных для сайта.");
+        setPending(false);
+        return;
+      }
+
       setPassword("");
-      // onAuthStateChange / applySession will move to ready
+      await probeCashierSession(verified, { softNetwork: true });
     } catch {
       setFormError("Не удалось выполнить вход");
     }
@@ -178,40 +251,70 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
   const signOut = async () => {
     setPending(true);
     try {
-      const { data } = await getKassaSupabase().auth.getSession();
-      await unsubscribeKassaPush(data.session?.access_token ?? null);
+      const session = await ensureKassaSession();
+      await unsubscribeKassaPush(session?.access_token ?? null);
     } catch {
       // best-effort
     }
     await getKassaSupabase().auth.signOut();
     setPassword("");
+    readyUserId.current = null;
     setPhase({ kind: "signedOut" });
     setPending(false);
   };
 
-  return (
-    <>
-      <KassaPwaRegister />
-      <KassaInstallPrompt enabled={phase.kind === "ready" || phase.kind === "signedOut"} />
+  const retrySession = () => {
+    setPhase({ kind: "checking" });
+    void ensureKassaSession().then((session) => {
+      void probeCashierSession(session, { softNetwork: true });
+    });
+  };
 
-      {phase.kind === "checking" ? (
-        <AuthFrame title="КАССА">
-          <div className="h-24 animate-pulse rounded-2xl bg-card" />
-          <p className="mt-4 text-sm text-muted">Проверяем сессию…</p>
-        </AuthFrame>
-      ) : null}
+  if (phase.kind === "checking") {
+    return (
+      <div className="mx-auto w-full max-w-6xl px-5 py-10 sm:px-8">
+        <KassaPwaRegister />
+        <div className="h-12 w-56 animate-pulse rounded-2xl bg-card" />
+        <div className="mt-6 h-40 animate-pulse rounded-2xl bg-card" />
+      </div>
+    );
+  }
 
-      {phase.kind === "error" ? (
-        <AuthFrame title="КАССА">
-          <p className="panel-danger-text text-[15px] leading-6" role="alert">
+  if (phase.kind === "error") {
+    return (
+      <div className="mx-auto w-full max-w-md px-5 py-16 sm:px-8">
+        <KassaPwaRegister />
+        <section className="panel-card mt-0">
+          <p className="text-sm text-accent" role="alert">
             {phase.message}
           </p>
-        </AuthFrame>
-      ) : null}
+          <button
+            type="button"
+            className={`${authPrimaryButton} mt-6`}
+            onClick={retrySession}
+          >
+            Повторить
+          </button>
+          <button
+            type="button"
+            className={`${authSecondaryLink} mt-3`}
+            disabled={pending}
+            onClick={() => void signOut()}
+          >
+            Выйти
+          </button>
+        </section>
+      </div>
+    );
+  }
 
-      {phase.kind === "disabled" ? (
-        <AuthFrame title="Доступ закрыт">
-          <p className="panel-danger-text text-[15px] leading-6" role="alert">
+  if (phase.kind === "disabled") {
+    return (
+      <div className="mx-auto w-full max-w-md px-5 py-16 sm:px-8">
+        <KassaPwaRegister />
+        <section className="panel-card mt-0">
+          <h1 className="panel-h1">Доступ закрыт</h1>
+          <p className="mt-4 text-[15px] text-accent" role="alert">
             {phase.message}
           </p>
           <button
@@ -222,84 +325,105 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
           >
             Выйти
           </button>
-        </AuthFrame>
-      ) : null}
+        </section>
+      </div>
+    );
+  }
 
-      {phase.kind === "signedOut" ? (
-        <AuthFrame title="Вход в кассу">
-          <p className="text-sm text-muted">
-            Введите код заведения (slug), логин кассира и пароль. Сессия сохранится на этом устройстве.
-          </p>
-          <form onSubmit={(event) => void signIn(event)} className="mt-6 grid gap-4">
-            <label className="grid gap-2 text-[15px]" htmlFor="kassa-slug">
-              <span className="text-muted">Код заведения</span>
-              <input
-                id="kassa-slug"
-                value={slug}
-                onChange={(event) => setSlug(event.target.value)}
-                className={authFieldClass}
-                autoComplete="organization"
-                spellCheck={false}
-                style={{ fontSize: "16px" }}
-                required
+  if (phase.kind === "signedOut") {
+    return (
+      <div className="min-h-dvh w-full">
+        <KassaPwaRegister />
+        <KassaInstallPrompt enabled />
+        <div className="flex min-h-dvh w-full items-center justify-center px-4 py-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+          <section className="panel-card mt-0 w-full max-w-md">
+            <Link href="/" className="text-[15px] font-extrabold tracking-[0.04em] text-accent uppercase">
+              NFCMENU
+            </Link>
+            <h1 className="panel-h1 mt-6">Вход в кассу</h1>
+            <form onSubmit={(event) => void signIn(event)} className="mt-6 grid gap-4">
+              <label className="grid gap-2 text-[15px]" htmlFor="kassa-slug">
+                <span className="text-muted">Код заведения</span>
+                <input
+                  id="kassa-slug"
+                  value={slug}
+                  onChange={(event) => setSlug(event.target.value)}
+                  className={authFieldClass}
+                  autoComplete="organization"
+                  spellCheck={false}
+                  style={{ fontSize: "16px" }}
+                  required
+                />
+              </label>
+              <label className="grid gap-2 text-[15px]" htmlFor="kassa-login">
+                <span className="text-muted">Логин</span>
+                <input
+                  id="kassa-login"
+                  value={login}
+                  onChange={(event) => setLogin(event.target.value)}
+                  className={authFieldClass}
+                  autoComplete="username"
+                  spellCheck={false}
+                  style={{ fontSize: "16px" }}
+                  required
+                />
+              </label>
+              <PasswordField
+                id="kassa-password"
+                label="Пароль"
+                value={password}
+                autoComplete="current-password"
+                onChange={setPassword}
               />
-            </label>
-            <label className="grid gap-2 text-[15px]" htmlFor="kassa-login">
-              <span className="text-muted">Логин</span>
-              <input
-                id="kassa-login"
-                value={login}
-                onChange={(event) => setLogin(event.target.value)}
-                className={authFieldClass}
-                autoComplete="username"
-                spellCheck={false}
-                style={{ fontSize: "16px" }}
-                required
-              />
-            </label>
-            <PasswordField
-              id="kassa-password"
-              label="Пароль"
-              value={password}
-              autoComplete="current-password"
-              onChange={setPassword}
-            />
-            {formError ? (
-              <p className="panel-danger-text text-sm leading-6" role="alert">
-                {formError}
-              </p>
-            ) : null}
-            <button type="submit" disabled={pending} className={authPrimaryButton}>
-              {pending ? "Входим…" : "Войти"}
-            </button>
-          </form>
-        </AuthFrame>
-      ) : null}
+              {formError ? (
+                <p className="text-[15px] text-accent" role="alert">
+                  {formError}
+                </p>
+              ) : null}
+              <button type="submit" disabled={pending} className={authPrimaryButton}>
+                {pending ? "Входим…" : "Войти"}
+              </button>
+            </form>
+            <p className="mt-4 text-center text-[13px] leading-5 text-muted">
+              Нужен доступ? Попросите владельца создать приглашение в разделе «Кассиры (КАССА)».
+            </p>
+          </section>
+        </div>
+      </div>
+    );
+  }
 
-      {phase.kind === "ready" ? (
-        <>
-          <KassaOrders
-            venueName={phase.cashier.venueName}
-            cashierLabel={phase.cashier.displayName.trim() || phase.cashier.login}
-            login={phase.cashier.login}
-            onSignOut={() => void signOut()}
-            onSessionInvalid={() => {
-              void (async () => {
-                try {
-                  const { data } = await getKassaSupabase().auth.getSession();
-                  await unsubscribeKassaPush(data.session?.access_token ?? null);
-                } catch {
-                  // ignore
-                }
-                await getKassaSupabase().auth.signOut();
-                setPhase({ kind: "signedOut" });
-              })();
-            }}
-            onDisabled={(message) => setPhase({ kind: "disabled", message })}
-            headerExtra={<KassaPushOptIn enabled />}
-          />
-        </>
-      ) : null}
-    </>
+  // ready
+  return (
+    <div>
+      <KassaPwaRegister />
+      <KassaInstallPrompt enabled />
+      <KassaOrders
+        venueName={phase.cashier.venueName}
+        cashierLabel={phase.cashier.displayName.trim() || phase.cashier.login}
+        login={phase.cashier.login}
+        onSignOut={() => void signOut()}
+        onSessionInvalid={() => {
+          void (async () => {
+            // Only clear storage after refresh proves the session is gone.
+            const session = await ensureKassaSession();
+            if (session?.access_token) {
+              await probeCashierSession(session, { softNetwork: true });
+              return;
+            }
+            try {
+              await unsubscribeKassaPush(null);
+            } catch {
+              // ignore
+            }
+            await getKassaSupabase().auth.signOut();
+            readyUserId.current = null;
+            setPhase({ kind: "signedOut" });
+          })();
+        }}
+        onDisabled={(message) => setPhase({ kind: "disabled", message })}
+        headerExtra={<KassaPushOptIn enabled />}
+      />
+    </div>
   );
 }

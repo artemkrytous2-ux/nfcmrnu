@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, Copy } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { ChevronDown, Copy, Share2 } from "lucide-react";
 import { getSupabase } from "@/lib/supabase";
 
 type CashierRow = {
@@ -70,8 +70,13 @@ export function OwnerKassaCashiers({
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<CreatedInvite | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [copyAck, setCopyAck] = useState("");
+  const [shareBusy, setShareBusy] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  /** Client-side deadline for invite countdown (set when invite is created). */
+  const [inviteDeadlineMs, setInviteDeadlineMs] = useState<number | null>(null);
+  const copyAckTimerRef = useRef<number | null>(null);
 
   const load = useCallback(async () => {
     const result = await ownerAuthorized("/api/owner/cashiers");
@@ -160,28 +165,81 @@ export function OwnerKassaCashiers({
     }
 
     setQrDataUrl(null);
+    setCopyAck("");
+    const safeSeconds = Number.isFinite(expiresInSeconds) ? Math.max(1, expiresInSeconds) : 48 * 60 * 60;
+    const createdAtMs = Date.now();
+    setInviteDeadlineMs(createdAtMs + safeSeconds * 1000);
     setCreated({
       inviteUrl,
       login: nextLogin,
       displayName: nextName,
       expiresAt,
-      expiresInSeconds,
+      expiresInSeconds: safeSeconds,
     });
     setShowForm(false);
     setLogin("");
     setDisplayName("");
     setNotice("Приглашение создано. Передайте ссылку кассиру один раз.");
-    setNowMs(Date.now());
+    setNowMs(createdAtMs);
     await load();
   };
 
-  const copyInvite = async () => {
+  const clearCopyAckTimer = () => {
+    if (copyAckTimerRef.current != null) {
+      window.clearTimeout(copyAckTimerRef.current);
+      copyAckTimerRef.current = null;
+    }
+  };
+
+  const showCopyAck = (message: string) => {
+    clearCopyAckTimer();
+    setCopyAck(message);
+    copyAckTimerRef.current = window.setTimeout(() => {
+      setCopyAck("");
+      copyAckTimerRef.current = null;
+    }, 2500);
+  };
+
+  const copyInvite = async (event?: MouseEvent<HTMLButtonElement>) => {
+    event?.preventDefault();
+    event?.stopPropagation();
     if (!created) return;
     try {
       await navigator.clipboard.writeText(created.inviteUrl);
-      setNotice("Ссылка скопирована");
+      // Keep the invite card open — only local ack, never clear `created` / collapse.
+      setError("");
+      showCopyAck("Ссылка скопирована");
     } catch {
-      setError("Не удалось скопировать ссылку");
+      setCopyAck("");
+      setError("Не удалось скопировать ссылку. Выделите её вручную.");
+    }
+  };
+
+  const shareInvite = async (event?: MouseEvent<HTMLButtonElement>) => {
+    event?.preventDefault();
+    event?.stopPropagation();
+    if (!created || shareBusy) return;
+    const shareData = {
+      title: "Приглашение в NFCMENU КАССА",
+      text: `Активация кассира «${created.displayName || created.login}»`,
+      url: created.inviteUrl,
+    };
+    if (typeof navigator.share !== "function") {
+      await copyInvite();
+      return;
+    }
+    setShareBusy(true);
+    try {
+      await navigator.share(shareData);
+      showCopyAck("Ссылка отправлена");
+    } catch (error) {
+      // User dismissals must not close the invite card.
+      const name = error && typeof error === "object" && "name" in error ? String(error.name) : "";
+      if (name !== "AbortError") {
+        setError("Не удалось поделиться ссылкой");
+      }
+    } finally {
+      setShareBusy(false);
     }
   };
 
@@ -227,19 +285,35 @@ export function OwnerKassaCashiers({
     await load();
   };
 
-  const remainingSeconds = created
-    ? Math.max(0, Math.floor((Date.parse(created.expiresAt) - nowMs) / 1000))
-    : 0;
+  const remainingSeconds = (() => {
+    if (!created) return 0;
+    const fromDeadline =
+      inviteDeadlineMs != null && Number.isFinite(inviteDeadlineMs)
+        ? Math.max(0, Math.floor((inviteDeadlineMs - nowMs) / 1000))
+        : null;
+    if (fromDeadline != null) return fromDeadline;
+    const parsed = Date.parse(created.expiresAt);
+    if (Number.isFinite(parsed)) return Math.max(0, Math.floor((parsed - nowMs) / 1000));
+    return Math.max(0, created.expiresInSeconds);
+  })();
 
   useEffect(() => {
-    if (!(created && remainingSeconds <= 0)) return;
+    if (!created) return;
+    if (remainingSeconds > 0) return;
+    // Only auto-dismiss after the countdown really reached zero — never on copy/share.
     const timer = window.setTimeout(() => {
+      setInviteDeadlineMs(null);
       setCreated(null);
       setQrDataUrl(null);
+      setCopyAck("");
       setNotice("Срок приглашения истёк. Создайте новое.");
     }, 0);
     return () => window.clearTimeout(timer);
   }, [created, remainingSeconds]);
+
+  useEffect(() => {
+    return () => clearCopyAckTimer();
+  }, []);
 
   const pendingInvites = invites.filter((row) => row.status === "pending");
   const otherInvites = invites.filter((row) => row.status !== "pending");
@@ -292,6 +366,11 @@ export function OwnerKassaCashiers({
                 Осталось {formatRemaining(remainingSeconds)}.
               </p>
               <p className="mt-2 break-all text-sm text-muted">{created.inviteUrl}</p>
+              {copyAck ? (
+                <p className="panel-ok-text mt-3 text-sm leading-6" role="status">
+                  {copyAck}
+                </p>
+              ) : null}
               <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-start">
                 {qrDataUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -308,7 +387,7 @@ export function OwnerKassaCashiers({
                 <div className="flex flex-col gap-2">
                   <button
                     type="button"
-                    onClick={() => void copyInvite()}
+                    onClick={(event) => void copyInvite(event)}
                     className="panel-btn panel-btn-ghost gap-2"
                   >
                     <Copy className="size-4" aria-hidden="true" strokeWidth={1.75} />
@@ -316,7 +395,21 @@ export function OwnerKassaCashiers({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={(event) => void shareInvite(event)}
+                    disabled={shareBusy}
+                    className="panel-btn panel-btn-ghost gap-2"
+                  >
+                    <Share2 className="size-4" aria-hidden="true" strokeWidth={1.75} />
+                    {shareBusy ? "Открываем…" : "Поделиться"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      clearCopyAckTimer();
+                      setCopyAck("");
+                      setInviteDeadlineMs(null);
                       setCreated(null);
                       setQrDataUrl(null);
                     }}

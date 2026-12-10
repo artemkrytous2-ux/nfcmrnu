@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { getKassaSupabase } from "@/lib/kassa-supabase";
+import { getKassaAccessToken } from "@/lib/kassa-session";
 import type { GuestOrderStatus } from "@/lib/guest-order-session";
 
 const POLL_MS = 4000;
@@ -125,13 +125,10 @@ export function KassaOrders({
     };
   }, [applyDeepLinkOrder]);
 
-  const getAccessToken = useCallback(async () => {
-    const { data } = await getKassaSupabase().auth.getSession();
-    return data.session?.access_token ?? null;
-  }, []);
+  const getAccessToken = useCallback(async () => getKassaAccessToken(), []);
 
   const handleAuthFailure = useCallback(
-    (status: number, payload: Record<string, unknown> | null) => {
+    (status: number, payload: Record<string, unknown> | null, opts?: { quiet?: boolean }) => {
       if (status === 403 && payload?.status === "disabled") {
         onDisabled(
           typeof payload.message === "string"
@@ -140,9 +137,13 @@ export function KassaOrders({
         );
         return true;
       }
+      // Definitive auth rejection only — network/5xx must not log the cashier out.
       if (status === 401 || status === 403) {
         onSessionInvalid();
         return true;
+      }
+      if (!opts?.quiet && status >= 500) {
+        setBanner({ kind: "error", text: "Сервер временно недоступен. Повторим через несколько секунд." });
       }
       return false;
     },
@@ -153,6 +154,8 @@ export function KassaOrders({
     async (opts?: { quiet?: boolean }) => {
       const token = await getAccessToken();
       if (!token) {
+        // Quiet poll: never wipe auth on a transient empty session.
+        if (opts?.quiet) return;
         onSessionInvalid();
         return;
       }
@@ -169,7 +172,7 @@ export function KassaOrders({
           string,
           unknown
         > | null;
-        if (handleAuthFailure(response.status, payload)) return;
+        if (handleAuthFailure(response.status, payload, opts)) return;
         if (!response.ok || !payload || payload.ok !== true) {
           if (!opts?.quiet) {
             setBanner({
@@ -186,6 +189,7 @@ export function KassaOrders({
         setOrders(list);
         if (!opts?.quiet) setBanner(null);
       } catch {
+        // Offline: keep session; show banner only on interactive loads.
         if (!opts?.quiet) {
           setBanner({ kind: "error", text: "Нет связи. Проверьте интернет и обновите." });
         }
@@ -265,6 +269,7 @@ export function KassaOrders({
     if (actionPendingId) return;
     const token = await getAccessToken();
     if (!token) {
+      setBanner({ kind: "error", text: "Сессия недоступна. Проверьте вход или обновите страницу." });
       onSessionInvalid();
       return;
     }

@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { getKassaSupabase } from "@/lib/kassa-supabase";
 import {
   dismissKassaPushPrompt,
   getKassaNotificationPermission,
@@ -9,6 +8,7 @@ import {
   kassaPushSupported,
   subscribeKassaPush,
 } from "@/lib/kassa-push-client";
+import { getKassaAccessToken } from "@/lib/kassa-session";
 
 type Props = {
   enabled: boolean;
@@ -46,8 +46,7 @@ export function KassaPushOptIn({ enabled }: Props) {
         setVisible(false);
         // Already granted — quietly refresh server subscription once.
         void (async () => {
-          const { data } = await getKassaSupabase().auth.getSession();
-          const token = data.session?.access_token;
+          const token = await getKassaAccessToken();
           if (!token) return;
           await subscribeKassaPush(token);
         })();
@@ -62,8 +61,7 @@ export function KassaPushOptIn({ enabled }: Props) {
     setPending(true);
     setMessage("");
     try {
-      const { data } = await getKassaSupabase().auth.getSession();
-      const token = data.session?.access_token;
+      const token = await getKassaAccessToken();
       if (!token) {
         setMessage("Сессия истекла — войдите снова");
         setPending(false);

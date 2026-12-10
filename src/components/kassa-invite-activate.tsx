@@ -6,6 +6,7 @@ import { AuthFrame, authPrimaryButton, authSecondaryLink } from "@/components/au
 import { PasswordField } from "@/components/password-field";
 import { KassaPwaRegister } from "@/components/kassa-pwa-register";
 import { kassaAppHomePath } from "@/lib/kassa-host";
+import { ensureKassaSession } from "@/lib/kassa-session";
 import { getKassaSupabase } from "@/lib/kassa-supabase";
 
 type PeekOk = {
@@ -123,7 +124,10 @@ export function KassaInviteActivate({ token }: { token: string }) {
           access_token: session.access_token,
           refresh_token: session.refresh_token,
         });
-        sessionSaved = !error;
+        if (!error) {
+          const verified = await ensureKassaSession();
+          sessionSaved = Boolean(verified?.access_token);
+        }
       }
 
       setPassword("");

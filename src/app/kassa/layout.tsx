@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { SiteShell } from "@/components/site-shell";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -35,6 +36,11 @@ export const metadata: Metadata = {
   },
 };
 
+/** Same shell as /admin: `home panel` + SiteShell bare → OwnerGate chrome. */
 export default function KassaLayout({ children }: { children: React.ReactNode }) {
-  return <div className="min-h-full bg-background text-foreground">{children}</div>;
+  return (
+    <div className="home panel min-h-dvh">
+      <SiteShell bare>{children}</SiteShell>
+    </div>
+  );
 }

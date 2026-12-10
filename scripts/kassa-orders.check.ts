@@ -165,6 +165,8 @@ assert(actionsRoute.includes("runKassaOrderAction"), "actions helper");
 assert(actionsRoute.includes("isKassaOrderAction"), "action allowlist");
 assert(actionsRoute.includes("void record?.business_id"), "ignore body business_id");
 assert(actionsRoute.includes("conflict"), "409 conflict mapping");
+assert(actionsRoute.includes("notifyGuestOrderReady"), "guest ready push on mark_ready");
+assert(actionsRoute.includes('action === "mark_ready"'), "push only for mark_ready");
 assert(!actionsRoute.includes("confirm_payment"), "actions no confirm_payment");
 assert(!actionsRoute.includes("cashier_accept_order"), "actions not telegram RPC");
 

@@ -103,11 +103,16 @@ assert(!sw.includes("ВАШ ЗАКАЗ ГОТОВ"), "not guest copy");
 assert(sw.includes('scope `/kassa/`') || sw.includes("/kassa/"), "sw documents kassa scope");
 
 const guestSw = read("public/sw.js");
-assert(guestSw.includes("ВАШ ЗАКАЗ ГОТОВ") || guestSw.includes("guest-push"), "guest sw intact");
+assert(guestSw.includes("ВАШ ЗАКАЗ ГОТОВ"), "guest sw title");
+assert(guestSw.includes("Можете забирать!"), "guest sw body");
+assert(!guestSw.includes("Готов #"), "guest sw no Telegram status line");
 assert(!guestSw.includes("nfcmenu-kassa-order"), "guest sw not kassa tags");
 
 const guestPush = read("src/lib/guest-order-push.ts");
 assert(guestPush.includes("guest_order_push_subscriptions"), "guest push intact");
+assert(guestPush.includes('READY_TITLE = "ВАШ ЗАКАЗ ГОТОВ"'), "guest push title const");
+assert(guestPush.includes('READY_BODY = "Можете забирать!"'), "guest push body const");
+assert(!guestPush.includes("cashierOrderStatusHeadline"), "guest push not Telegram headline");
 assert(!guestPush.includes("cashier_push_subscriptions"), "guest not wired to cashier");
 
 const telegramWorker = read("src/app/api/internal/telegram-order-notifications/route.ts");

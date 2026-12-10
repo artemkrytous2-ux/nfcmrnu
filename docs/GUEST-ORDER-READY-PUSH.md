@@ -10,10 +10,10 @@
    - `ready_notified_at` — успех **после** send;
    - `deliver_claim_*` — lease через `claim_guest_order_push_delivery`;
    - `deliver_attempt_count` / `next_deliver_at` — учёт попыток и backoff после inline fail.
-3. Кассир «Готов» (в т.ч. replay) → `notifyGuestOrderReady` → force `next_deliver_at=now` → deliver undelivered.
+3. Кассир «Готов» (Telegram callback **или** КАССА `mark_ready`, в т.ч. replay) → `notifyGuestOrderReady` → force `next_deliver_at=now` → deliver undelivered. Каждый `orderId` независимо, без debounce.
 4. Поздняя подписка при `done` → сразу deliver.
 5. 404/410 → delete этой подписки; 429/5xx → до 3 inline-retry, затем increment attempts + `next_deliver_at` (повтор при следующем event: replay «Готов» или late subscribe).
-6. SW: «ВАШ ЗАКАЗ ГОТОВ» / «Можно забирать!» → `/m/{slug}?order={id}` (предпочитает `/m/`, не admin).
+6. SW: title «ВАШ ЗАКАЗ ГОТОВ», body «Можете забирать!» (фиксированный RU copy, без номера заказа). URL → `/m/{slug}?order={id}` (предпочитает `/m/`, не admin). Telegram-карточка кассира не меняется.
 
 Фоновый Cron / internal worker **не используется**: доставка event-driven.
 

@@ -251,9 +251,9 @@ self.addEventListener("notificationclick", (event) => {
 });
 
 async function handlePushEvent(event) {
-  // Fixed Russian copy only — do not surface payload title/body (avoids English labels).
+  // Fixed Russian copy only — do not surface payload title/body (avoids injected labels).
   const title = "ВАШ ЗАКАЗ ГОТОВ";
-  const body = "Можете забирать";
+  const body = "Можете забирать!";
   let url = "/";
   let parsedJson = false;
 
@@ -277,6 +277,7 @@ async function handlePushEvent(event) {
     openPathOk: url.startsWith("/m/"),
   });
 
+  // Tag includes order query so concurrent ready pushes for different orders stay separate.
   await self.registration.showNotification(title, {
     body,
     data: { url },

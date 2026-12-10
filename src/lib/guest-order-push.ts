@@ -10,8 +10,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const IDEMPOTENCY_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/** Fixed guest Web Push copy (not Telegram cashier card). No order # in body. */
 const READY_TITLE = "ВАШ ЗАКАЗ ГОТОВ";
-const READY_BODY = "Можно забирать!";
+const READY_BODY = "Можете забирать!";
 const CLAIM_TTL_SEC = 120;
 const TRANSIENT_SEND_ATTEMPTS = 3;
 const MAX_DELIVER_ATTEMPTS = 12;
@@ -467,6 +468,7 @@ async function deliverToSubscriptionId(
   }
 
   const openPath = `/m/${encodeURIComponent(menuSlug)}?order=${encodeURIComponent(claimed.order_id)}`;
+  // Fixed RU copy only — order identity is in url (?order=), not in visible body.
   const payload = JSON.stringify({
     title: READY_TITLE,
     body: READY_BODY,

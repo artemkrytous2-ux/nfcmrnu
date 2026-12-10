@@ -4,6 +4,8 @@ import {
   requireKassaCashierRequest,
   runKassaOrderAction,
 } from "@/lib/kassa-orders-server";
+import { notifyGuestOrderReady } from "@/lib/guest-order-push";
+import { logGuestPush, shortId } from "@/lib/guest-push-log";
 
 type RouteContext = {
   params: Promise<{ orderId: string }>;
@@ -13,6 +15,7 @@ type RouteContext = {
  * POST /api/kassa/orders/[orderId]/actions
  * Body: { action: "accept" | "mark_ready" | "mark_issued" }
  * Calls Auth-RPC (migration 76). Status conflict → 409 + current orderStatus.
+ * mark_ready → guest Web Push (same notifyGuestOrderReady as Telegram «Готов»).
  */
 export async function POST(request: Request, context: RouteContext) {
   const access = await requireKassaCashierRequest(request);
@@ -74,6 +77,23 @@ export async function POST(request: Request, context: RouteContext) {
       payload.availableActions = availableActionsForStatus(result.orderStatus);
     }
     return Response.json(payload, { status: result.status });
+  }
+
+  // Guest ready push: only on mark_ready when order is done. Fire-and-forget so
+  // push failures never block the cashier UI. Replay is safe (per-device ready_notified_at).
+  // Each orderId is notified independently — no debounce across orders.
+  if (action === "mark_ready" && result.orderStatus === "done") {
+    logGuestPush("kassa.ready_trigger", {
+      orderId: shortId(result.orderId),
+      replay: result.replay,
+    });
+    void notifyGuestOrderReady(result.orderId).catch((error) => {
+      logGuestPush(
+        "kassa.ready_notify_failed",
+        { orderId: shortId(result.orderId), replay: result.replay },
+        error,
+      );
+    });
   }
 
   return Response.json({

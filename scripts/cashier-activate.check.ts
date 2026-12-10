@@ -56,7 +56,10 @@ const activateRoute = readFileSync(
   "utf8",
 );
 const ui = readFileSync(join(root, "src/components/kassa-invite-activate.tsx"), "utf8");
-const page = readFileSync(join(root, "src/app/invite/[token]/page.tsx"), "utf8");
+const page = readFileSync(join(root, "src/app/kassa/invite/[token]/page.tsx"), "utf8");
+const legacyPage = readFileSync(join(root, "src/app/invite/[token]/page.tsx"), "utf8");
+assert(legacyPage.includes("/kassa/invite/"), "legacy invite redirects to /kassa/invite");
+assert(page.includes("export const instant = false"), "invite instant=false");
 const kassaClient = readFileSync(join(root, "src/lib/kassa-supabase.ts"), "utf8");
 const migration = readFileSync(
   join(root, "supabase/safe-migrations/75-cashier-accounts-and-invites.sql"),

@@ -1,11 +1,22 @@
-/** Hostnames served as NFCMENU «КАССА» PWA origin. */
-export function isKassaHostname(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase().split(":")[0] ?? "";
-  return host === "kassa.nfcmenu.pro" || host.startsWith("kassa.");
+/** Path prefix for NFCMENU «КАССА» on the main site origin. */
+export const KASSA_APP_BASE_PATH = "/kassa";
+
+/** True when pathname is the cashier app (or a nested kassa route). */
+export function isKassaAppPath(pathname: string): boolean {
+  const path = pathname.trim() || "/";
+  return path === KASSA_APP_BASE_PATH || path.startsWith(`${KASSA_APP_BASE_PATH}/`);
 }
 
-/** In-browser home path: `/` on kassa origin, `/kassa` when testing on main site. */
+/**
+ * @deprecated Subdomain hosting removed — КАССА lives on nfcmenu.pro/kassa.
+ * Kept as always-false so any leftover callers stay safe.
+ */
+export function isKassaHostname(hostname: string): boolean {
+  void hostname;
+  return false;
+}
+
+/** In-browser / Link home for the cashier app. */
 export function kassaAppHomePath(): string {
-  if (typeof window === "undefined") return "/kassa";
-  return isKassaHostname(window.location.hostname) ? "/" : "/kassa";
+  return KASSA_APP_BASE_PATH;
 }

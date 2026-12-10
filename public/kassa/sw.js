@@ -1,16 +1,14 @@
 /**
  * NFCMENU «КАССА» service worker — separate from guest `/sw.js`.
+ * Registered with scope `/kassa/` only (does not control `/`, `/m/*`, `/admin`).
  * Cache namespace: nfcmenu-kassa-*. Never caches /api/* or auth/order payloads.
  */
-const STATIC_CACHE = "nfcmenu-kassa-static-v1";
+const STATIC_CACHE = "nfcmenu-kassa-static-v2";
 const CURRENT_CACHES = new Set([STATIC_CACHE]);
+const KASSA_HOME = "/kassa/";
+const OFFLINE_URL = "/kassa-offline.html";
 
-const PRECACHE = [
-  "/kassa-offline.html",
-  "/icons/icon-180.png",
-  "/icons/icon-192.png",
-  "/icons/icon-512.png",
-];
+const PRECACHE = [OFFLINE_URL, "/icons/icon-180.png", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -41,14 +39,10 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  // Scope is /kassa/, but still refuse API / credentialed / non-kassa paths.
+  if (!url.pathname.startsWith("/kassa")) return;
   if (url.pathname.startsWith("/api/")) return;
   if (hasCredentialHeaders(request)) return;
-  if (isPrivatePath(url.pathname)) return;
-
-  if (isVersionedStatic(url.pathname) || isDefaultIcon(url.pathname)) {
-    event.respondWith(cacheFirst(request, STATIC_CACHE));
-    return;
-  }
 
   if (request.mode === "navigate" || (request.headers.get("accept") || "").includes("text/html")) {
     event.respondWith(networkOrOffline(request));
@@ -59,45 +53,12 @@ function hasCredentialHeaders(request) {
   return Boolean(request.headers.get("authorization") || request.headers.get("cookie"));
 }
 
-function isPrivatePath(pathname) {
-  return (
-    pathname.startsWith("/api/") ||
-    pathname.startsWith("/admin") ||
-    pathname.startsWith("/superadmin") ||
-    pathname.startsWith("/sb/")
-  );
-}
-
-function isVersionedStatic(pathname) {
-  return pathname.startsWith("/_next/static/");
-}
-
-function isDefaultIcon(pathname) {
-  return (
-    pathname === "/icons/icon-180.png" ||
-    pathname === "/icons/icon-192.png" ||
-    pathname === "/icons/icon-512.png" ||
-    pathname === "/favicon.ico"
-  );
-}
-
-async function cacheFirst(request, cacheName) {
-  const cache = await caches.open(cacheName);
-  const cached = await cache.match(request);
-  if (cached) return cached;
-  const response = await fetch(request);
-  if (response.ok) {
-    void cache.put(request, response.clone());
-  }
-  return response;
-}
-
 async function networkOrOffline(request) {
   try {
     return await fetch(request);
   } catch {
     const cache = await caches.open(STATIC_CACHE);
-    const offline = await cache.match("/kassa-offline.html");
+    const offline = await cache.match(OFFLINE_URL);
     return offline || new Response("Касса недоступна офлайн", { status: 503 });
   }
 }
@@ -116,7 +77,7 @@ self.addEventListener("notificationclick", (event) => {
 async function handleKassaPushEvent(event) {
   const title = "Новый заказ";
   let body = "Откройте кассу";
-  let url = "/";
+  let url = KASSA_HOME;
   let code = "";
 
   if (event.data) {
@@ -150,14 +111,16 @@ function resolveKassaNotificationUrl(notification) {
   const raw =
     notification && notification.data && typeof notification.data.url === "string"
       ? notification.data.url
-      : "/";
+      : KASSA_HOME;
   return sanitizeKassaOpenPath(raw);
 }
 
-/** Only relative / or /kassa with optional ?order=<uuid>. */
+/** Only relative /kassa with optional ?order=<uuid>. */
 function sanitizeKassaOpenPath(raw) {
   const value = String(raw || "").trim().split("#")[0];
-  if (!value.startsWith("/") || value.startsWith("//") || value.includes("://")) return "/";
+  if (!value.startsWith("/") || value.startsWith("//") || value.includes("://")) {
+    return KASSA_HOME;
+  }
 
   let pathname = "/";
   let orderId = "";
@@ -166,19 +129,19 @@ function sanitizeKassaOpenPath(raw) {
     pathname = parsed.pathname || "/";
     orderId = (parsed.searchParams.get("order") || "").trim().toLowerCase();
   } catch {
-    return "/";
+    return KASSA_HOME;
   }
 
-  if (pathname !== "/" && pathname !== "/kassa" && pathname !== "/kassa/") {
-    return "/";
+  if (pathname !== "/kassa" && pathname !== "/kassa/") {
+    return KASSA_HOME;
   }
 
   const uuidRe =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   if (orderId && uuidRe.test(orderId)) {
-    return `/?order=${orderId}`;
+    return `/kassa/?order=${orderId}`;
   }
-  return "/";
+  return KASSA_HOME;
 }
 
 async function openOrFocusKassaClient(targetUrl) {
@@ -194,11 +157,11 @@ async function openOrFocusKassaClient(targetUrl) {
     try {
       const clientUrl = new URL(client.url);
       if (clientUrl.origin !== self.location.origin) continue;
+      if (!clientUrl.pathname.startsWith("/kassa")) continue;
       await client.focus();
       if ("navigate" in client && typeof client.navigate === "function") {
         await client.navigate(absolute);
       } else {
-        // Fallback: postMessage so open SPA can apply ?order=
         client.postMessage({ type: "kassa-open-order", url: target.pathname + target.search });
       }
       return;

@@ -70,7 +70,7 @@ assert(server.includes("code"), "short code in payload");
 assert(!/customer_phone|customer_name|product_name/.test(server), "no PII columns in send path");
 assert(!/"comment"/.test(server), "no comment field in payload");
 assert(server.includes("No name/phone"), "PII exclusion documented");
-assert(server.includes("/?order="), "deep link path");
+assert(server.includes("/kassa/?order="), "deep link path under /kassa");
 assert(server.includes("p_base_backoff_seconds: KASSA_PUSH_REMIND_INTERVAL_SEC"), "backoff not faster than remind");
 
 const vapidRoute = read("src/app/api/kassa/push/vapid-public-key/route.ts");
@@ -91,15 +91,16 @@ assert(workerRoute.includes("processKassaOrderPushJobs"), "worker process");
 assert(!workerRoute.includes("requireUserRequest"), "no cashier JWT on worker");
 assert(!workerRoute.includes("processTelegramOrderNotificationJobs"), "not telegram worker");
 
-const sw = read("public/kassa-sw.js");
+const sw = read("public/kassa/sw.js");
 assert(sw.includes('addEventListener("push"'), "sw push");
 assert(sw.includes("notificationclick"), "sw click");
 assert(sw.includes("Новый заказ"), "fixed title");
 assert(sw.includes("sanitizeKassaOpenPath"), "url sanitize");
 assert(sw.includes('pathname.startsWith("/api/")'), "sw skips api");
-assert(sw.includes("/?order="), "opens order deep link");
+assert(sw.includes("/kassa/?order="), "opens order deep link under /kassa");
 assert(sw.includes("renotify: true"), "renotify for reminds");
 assert(!sw.includes("ВАШ ЗАКАЗ ГОТОВ"), "not guest copy");
+assert(sw.includes('scope `/kassa/`') || sw.includes("/kassa/"), "sw documents kassa scope");
 
 const guestSw = read("public/sw.js");
 assert(guestSw.includes("ВАШ ЗАКАЗ ГОТОВ") || guestSw.includes("guest-push"), "guest sw intact");

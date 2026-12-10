@@ -336,7 +336,7 @@ async function processOneJob(admin: SupabaseClient, job: OutboxJob): Promise<Job
   }
 
   const code = shortOrderCode(job.orderId);
-  const openPath = `/?order=${encodeURIComponent(job.orderId)}`;
+  const openPath = `/kassa/?order=${encodeURIComponent(job.orderId)}`;
   // No name/phone/comment/items — navigation + short code only.
   const payload = JSON.stringify({
     url: openPath,

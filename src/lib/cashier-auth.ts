@@ -19,8 +19,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  * 5) Не доверять business_id / slug / роли с клиента: только assert_active_cashier_account().
  */
 
-/** Future PWA origin (Stage D). Invite URLs point here. */
-export const KASSA_ORIGIN = "https://kassa.nfcmenu.pro";
+/** Public site origin for cashier invite deep links (same host as nfcmenu.pro). */
+export const KASSA_ORIGIN = "https://nfcmenu.pro";
+
+/** Path prefix for invite activation UI. */
+export const KASSA_INVITE_PATH_PREFIX = "/kassa/invite";
 
 /** Must match CHECK cashier_invites_ttl_check (≤ created_at + 48 hours). */
 export const CASHIER_INVITE_TTL_MS = 48 * 60 * 60 * 1000;
@@ -137,12 +140,12 @@ export function createCashierInviteTokenMaterial(
   return { raw, tokenHash, expiresAt };
 }
 
-/** Invite deep link for QR / copy (Stage B UI). */
+/** Invite deep link for QR / copy (owner UI). */
 export function cashierInviteUrl(raw: string): string {
   if (!isCashierInviteRawToken(raw)) {
     throw new Error("cashierInviteUrl: invalid raw token");
   }
-  return `${KASSA_ORIGIN}/invite/${raw}`;
+  return `${KASSA_ORIGIN}${KASSA_INVITE_PATH_PREFIX}/${raw}`;
 }
 
 export function cashierAuthMetadata(): { nfcmenu_role: typeof CASHIER_AUTH_ROLE } {

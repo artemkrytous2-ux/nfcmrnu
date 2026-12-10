@@ -2,13 +2,13 @@
 
 import { useEffect } from "react";
 import { ensurePwaInstallCapture } from "@/lib/pwa-install-capture";
-import { isKassaHostname } from "@/lib/kassa-host";
+import { isKassaAppPath } from "@/lib/kassa-host";
 
-const SW_URL = "/kassa-sw.js";
-const SW_SCOPE = "/";
+const SW_URL = "/kassa/sw.js";
+const SW_SCOPE = "/kassa/";
 const UPDATE_MIN_INTERVAL_MS = 30_000;
 
-/** Registers КАССА SW only on kassa origin (or always when forced for /kassa path testing). */
+/** Registers КАССА SW with scope `/kassa/` only (never claims `/` or guest menu). */
 export function KassaPwaRegister({ force = false }: { force?: boolean } = {}) {
   useEffect(() => {
     ensurePwaInstallCapture();
@@ -16,11 +16,8 @@ export function KassaPwaRegister({ force = false }: { force?: boolean } = {}) {
     if (process.env.NODE_ENV !== "production") return;
     if (!("serviceWorker" in navigator)) return;
 
-    const hostOk = isKassaHostname(window.location.hostname);
-    const pathOk = window.location.pathname === "/kassa" || window.location.pathname.startsWith("/kassa/");
-    if (!force && !hostOk && !pathOk) return;
-    // On main marketing host avoid claiming `/` with kassa-sw unless under /kassa — scope `/` would fight guest SW.
-    if (!hostOk) return;
+    const pathOk = isKassaAppPath(window.location.pathname);
+    if (!force && !pathOk) return;
 
     let cancelled = false;
     let lastUpdateAt = 0;

@@ -29,7 +29,7 @@
 | Login UX (Stage B+) | `slug` заведения + `login` + `password` |
 | `app_metadata.nfcmenu_role` | `cashier` (обязательно при createUser / consume) |
 | Invite TTL | 48 hours |
-| PWA origin | `https://kassa.nfcmenu.pro` |
+| PWA / app URL | `https://nfcmenu.pro/kassa` |
 
 ## Activation order (partial-failure safe)
 
@@ -74,7 +74,8 @@ An active (non-expired) open invite → `409` conflict (no silent second invite)
 
 | Route / page | Purpose |
 |---|---|
-| `/invite/[token]` | Public activation UI (kassa.nfcmenu.pro) |
+| `/kassa/invite/[token]` | Public activation UI (`https://nfcmenu.pro/kassa/invite/…`) |
+| `/invite/[token]` | Legacy redirect → `/kassa/invite/[token]` |
 | `GET /api/kassa/invites/[token]` | Peek invite (venue name, login, display name) |
 | `POST /api/kassa/invites/[token]/activate` | Password once → createUser → `consume_cashier_invite` → session tokens |
 
@@ -85,15 +86,15 @@ On consume failure after createUser → `deleteUser`; orphan recovery via same s
 
 | Piece | Detail |
 |---|---|
-| Origin | `https://kassa.nfcmenu.pro` (`/` → rewrite `/kassa`) |
-| Manifest | `/kassa/manifest.webmanifest` — name **NFCMENU КАССА**, scope `/` |
-| SW | `/kassa-sw.js`, caches `nfcmenu-kassa-*` only (no `/api/`) |
-| Client | `getKassaSupabase()` / `nfcmenu-kassa-auth` |
+| App URL | `https://nfcmenu.pro/kassa` (same origin as site; no kassa subdomain) |
+| Manifest | `/kassa/manifest.webmanifest` — name **NFCMENU КАССА**, `start_url`/`scope` `/kassa/` |
+| SW | `/kassa/sw.js`, scope `/kassa/`, caches `nfcmenu-kassa-*` only (no `/api/`) |
+| Client | `getKassaSupabase()` / `nfcmenu-kassa-auth` (separate from owner `/admin`) |
 | Gate | `KassaGate` + `GET /api/kassa/session` (`assert_active_cashier_account`) |
 | Login | `POST /api/kassa/login` — slug + login + password |
 | Logout | `signOut` + return to login |
 
-Guest `/sw.js` is **not** registered on kassa host. Orders UI not in Stage D.
+Guest `/sw.js` is **not** registered under `/kassa` paths. Invite URLs: `https://nfcmenu.pro/kassa/invite/{token}`.
 
 Local checks:
 

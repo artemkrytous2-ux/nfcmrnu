@@ -4,8 +4,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 /**
  * Browser Supabase client for NFCMENU «КАССА».
- * Separate storageKey so owner /admin session on the same origin is not overwritten.
- * On kassa.nfcmenu.pro the origin is already isolated; storageKey stays explicit.
+ * Separate storageKey so owner /admin session on the same origin (nfcmenu.pro)
+ * is not overwritten by cashier auth.
  */
 const KASSA_STORAGE_KEY = "nfcmenu-kassa-auth";
 

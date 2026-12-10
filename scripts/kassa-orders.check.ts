@@ -203,15 +203,15 @@ assert(gate.includes("KassaOrders"), "gate embeds orders");
 assert(!gate.includes("Список заказов появится на следующем этапе"), "placeholder removed");
 
 // --- Service Worker: no private API cache ---
-const sw = read("public/kassa-sw.js");
+const sw = read("public/kassa/sw.js");
 assert(sw.includes('pathname.startsWith("/api/")'), "sw skips /api/");
 assert(sw.includes("hasCredentialHeaders"), "sw skips auth headers");
 assert(!sw.includes("nfcmenu-kassa-orders"), "no dedicated orders cache name");
 assert(!sw.includes("/api/kassa"), "sw never names kassa api paths");
-// Ensure fetch handler returns early for /api/ before any cacheFirst
+assert(sw.includes("/kassa"), "sw scoped to kassa paths");
 const apiSkipIdx = sw.indexOf('pathname.startsWith("/api/")');
-const cacheFirstIdx = sw.indexOf("cacheFirst");
-assert(apiSkipIdx >= 0 && cacheFirstIdx > apiSkipIdx, "api skip before cacheFirst");
+const networkIdx = sw.indexOf("networkOrOffline");
+assert(apiSkipIdx >= 0 && networkIdx > apiSkipIdx, "api skip before network/offline");
 
 // Isolation narrative encoded in contracts (static stand-ins for runtime A/B tests)
 assert(

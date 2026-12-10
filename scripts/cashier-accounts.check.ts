@@ -14,6 +14,7 @@ import {
   CASHIER_INVITE_TTL_MS,
   CASHIER_LOGIN_MAX,
   CASHIER_LOGIN_MIN,
+  KASSA_INVITE_PATH_PREFIX,
   KASSA_ORIGIN,
   cashierAuthMetadata,
   cashierInviteUrl,
@@ -83,10 +84,14 @@ const fortyEightHours = 48 * 60 * 60 * 1000;
 assert(CASHIER_INVITE_TTL_MS === fortyEightHours, "TTL constant is exactly 48 hours");
 
 const url = cashierInviteUrl(material.raw);
-assert(url.startsWith(`${KASSA_ORIGIN}/invite/`), "invite URL origin");
+assert(KASSA_ORIGIN === "https://nfcmenu.pro", "site origin");
+assert(KASSA_INVITE_PATH_PREFIX === "/kassa/invite", "invite path prefix");
+assert(url === `${KASSA_ORIGIN}/kassa/invite/${material.raw}`, "invite URL shape");
+assert(url.startsWith(`${KASSA_ORIGIN}${KASSA_INVITE_PATH_PREFIX}/`), "invite URL origin+path");
 assert(url.endsWith(material.raw), "raw in URL");
 assert(!url.toLowerCase().includes("token_hash"), "no hash in URL");
 assert(!url.includes(material.tokenHash), "hash not in URL");
+assert(!url.includes("kassa.nfcmenu.pro"), "no subdomain invite host");
 
 const meta = cashierAuthMetadata();
 assert(meta.nfcmenu_role === CASHIER_AUTH_ROLE, "auth metadata role");

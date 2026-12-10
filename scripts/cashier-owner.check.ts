@@ -26,7 +26,8 @@ assert(name.ok && name.displayName === "Анна", "display name");
 
 const material = createCashierInviteTokenMaterial();
 const url = cashierInviteUrl(material.raw);
-assert(url.includes("/invite/"), "invite url path");
+assert(url.includes("/kassa/invite/"), "invite url path");
+assert(!url.includes("kassa.nfcmenu.pro"), "no subdomain invite host");
 assert(!url.includes(material.tokenHash), "hash not in url");
 assert(CASHIER_INVITE_TTL_MS === 48 * 60 * 60 * 1000, "48h ttl");
 

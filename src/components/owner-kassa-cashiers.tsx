@@ -13,20 +13,11 @@ type CashierRow = {
   disabledAt: string | null;
 };
 
-type InviteRow = {
-  id: string;
-  login: string;
-  displayName: string;
-  status: "pending" | "expired" | "used";
-  createdAt: string;
-  expiresAt: string;
-  consumedAt: string | null;
-};
-
 type CreatedInvite = {
   inviteUrl: string;
   login: string;
   displayName: string;
+  venueSlug: string;
   expiresAt: string;
   expiresInSeconds: number;
 };
@@ -52,17 +43,26 @@ function writeCollapsedPreference(collapsed: boolean) {
   }
 }
 
+/**
+ * Owner KASSA cashiers — create invite (cashier sets password), list active only.
+ * Disable revokes access via existing RPC; row leaves the management list (active=false).
+ * Orders history is untouched (no FK from orders → cashier_accounts).
+ */
 export function OwnerKassaCashiers({
   startExpanded = false,
+  embedded = false,
+  venueSlug = "",
 }: {
   startExpanded?: boolean;
+  embedded?: boolean;
+  /** Public venue code (slug) for cashier login. */
+  venueSlug?: string;
 } = {}) {
   const [cashiers, setCashiers] = useState<CashierRow[] | null>(null);
-  const [invites, setInvites] = useState<InviteRow[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [collapsed, setCollapsed] = useState(() =>
-    startExpanded ? false : readCollapsedPreference(),
+    embedded || startExpanded ? false : readCollapsedPreference(),
   );
   const [showForm, setShowForm] = useState(false);
   const [login, setLogin] = useState("");
@@ -74,7 +74,6 @@ export function OwnerKassaCashiers({
   const [shareBusy, setShareBusy] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  /** Client-side deadline for invite countdown (set when invite is created). */
   const [inviteDeadlineMs, setInviteDeadlineMs] = useState<number | null>(null);
   const copyAckTimerRef = useRef<number | null>(null);
 
@@ -83,13 +82,11 @@ export function OwnerKassaCashiers({
     if (!result.ok) {
       setError(result.message);
       setCashiers([]);
-      setInvites([]);
       return;
     }
     const rows = Array.isArray(result.payload.cashiers) ? result.payload.cashiers : [];
-    const inviteRows = Array.isArray(result.payload.invites) ? result.payload.invites : [];
-    setCashiers(rows.filter(isCashierRow));
-    setInvites(inviteRows.filter(isInviteRow));
+    // Management list: only acting cashiers (disabled stay in DB for audit / invite FK).
+    setCashiers(rows.filter(isCashierRow).filter((row) => row.active));
     setError("");
   }, []);
 
@@ -158,9 +155,16 @@ export function OwnerKassaCashiers({
       typeof result.payload.displayName === "string" ? result.payload.displayName : displayName;
     const expiresInSeconds =
       typeof result.payload.expiresInSeconds === "number" ? result.payload.expiresInSeconds : 0;
+    const slug =
+      (typeof result.payload.venueSlug === "string" && result.payload.venueSlug.trim()) ||
+      venueSlug.trim();
 
     if (!inviteUrl || !expiresAt) {
       setError("Не удалось создать приглашение");
+      return;
+    }
+    if (!slug) {
+      setError("Не удалось определить код заведения. Обновите страницу.");
       return;
     }
 
@@ -173,13 +177,14 @@ export function OwnerKassaCashiers({
       inviteUrl,
       login: nextLogin,
       displayName: nextName,
+      venueSlug: slug,
       expiresAt,
       expiresInSeconds: safeSeconds,
     });
     setShowForm(false);
     setLogin("");
     setDisplayName("");
-    setNotice("Приглашение создано. Передайте ссылку кассиру один раз.");
+    setNotice("Кассир создан. Передайте код заведения и логин.");
     setNowMs(createdAtMs);
     await load();
   };
@@ -200,19 +205,26 @@ export function OwnerKassaCashiers({
     }, 2500);
   };
 
-  const copyInvite = async (event?: MouseEvent<HTMLButtonElement>) => {
+  const copyText = async (
+    event: MouseEvent<HTMLButtonElement> | undefined,
+    value: string,
+    ack: string,
+  ) => {
     event?.preventDefault();
     event?.stopPropagation();
-    if (!created) return;
     try {
-      await navigator.clipboard.writeText(created.inviteUrl);
-      // Keep the invite card open — only local ack, never clear `created` / collapse.
+      await navigator.clipboard.writeText(value);
       setError("");
-      showCopyAck("Ссылка скопирована");
+      showCopyAck(ack);
     } catch {
       setCopyAck("");
-      setError("Не удалось скопировать ссылку. Выделите её вручную.");
+      setError("Не удалось скопировать. Выделите значение вручную.");
     }
+  };
+
+  const copyInvite = async (event?: MouseEvent<HTMLButtonElement>) => {
+    if (!created) return;
+    await copyText(event, created.inviteUrl, "Ссылка скопирована");
   };
 
   const shareInvite = async (event?: MouseEvent<HTMLButtonElement>) => {
@@ -221,7 +233,7 @@ export function OwnerKassaCashiers({
     if (!created || shareBusy) return;
     const shareData = {
       title: "Приглашение в NFCMENU КАССА",
-      text: `Активация кассира «${created.displayName || created.login}»`,
+      text: `Код заведения: ${created.venueSlug}\nЛогин: ${created.login}\nСсылка для задания пароля: ${created.inviteUrl}`,
       url: created.inviteUrl,
     };
     if (typeof navigator.share !== "function") {
@@ -231,12 +243,14 @@ export function OwnerKassaCashiers({
     setShareBusy(true);
     try {
       await navigator.share(shareData);
-      showCopyAck("Ссылка отправлена");
-    } catch (error) {
-      // User dismissals must not close the invite card.
-      const name = error && typeof error === "object" && "name" in error ? String(error.name) : "";
+      showCopyAck("Отправлено");
+    } catch (shareError) {
+      const name =
+        shareError && typeof shareError === "object" && "name" in shareError
+          ? String(shareError.name)
+          : "";
       if (name !== "AbortError") {
-        setError("Не удалось поделиться ссылкой");
+        setError("Не удалось поделиться");
       }
     } finally {
       setShareBusy(false);
@@ -245,7 +259,13 @@ export function OwnerKassaCashiers({
 
   const disableCashier = async (cashier: CashierRow) => {
     const label = cashier.displayName.trim() || cashier.login;
-    if (!window.confirm(`Отключить кассира «${label}»? Доступ к кассе будет закрыт.`)) return;
+    if (
+      !window.confirm(
+        `Отключить кассира «${label}»?\n\nВход в КАССУ будет закрыт, запись исчезнет из списка. История заказов сохранится.`,
+      )
+    ) {
+      return;
+    }
 
     setBusyId(cashier.id);
     setError("");
@@ -258,30 +278,13 @@ export function OwnerKassaCashiers({
       setError(result.message);
       return;
     }
+    // Optimistic remove from management list (server keeps active=false for audit / invite FK).
+    setCashiers((current) => (current ? current.filter((row) => row.id !== cashier.id) : current));
     setNotice(
       result.payload.sessionsRevoked === true
-        ? "Кассир отключён, сессии отозваны."
-        : "Кассир отключён. Доступ закрыт проверкой active (отзыв сессий недоступен или не удался).",
+        ? "Кассир отключён и убран из списка. Сессии отозваны."
+        : "Кассир отключён и убран из списка. Доступ закрыт.",
     );
-    await load();
-  };
-
-  const enableCashier = async (cashier: CashierRow) => {
-    const label = cashier.displayName.trim() || cashier.login;
-    if (!window.confirm(`Снова включить кассира «${label}»?`)) return;
-
-    setBusyId(cashier.id);
-    setError("");
-    setNotice("");
-    const result = await ownerAuthorized(`/api/owner/cashiers/${cashier.id}/enable`, {
-      method: "POST",
-    });
-    setBusyId(null);
-    if (!result.ok) {
-      setError(result.message);
-      return;
-    }
-    setNotice("Кассир снова активен.");
     await load();
   };
 
@@ -300,13 +303,12 @@ export function OwnerKassaCashiers({
   useEffect(() => {
     if (!created) return;
     if (remainingSeconds > 0) return;
-    // Only auto-dismiss after the countdown really reached zero — never on copy/share.
     const timer = window.setTimeout(() => {
       setInviteDeadlineMs(null);
       setCreated(null);
       setQrDataUrl(null);
       setCopyAck("");
-      setNotice("Срок приглашения истёк. Создайте новое.");
+      setNotice("Срок ссылки для задания пароля истёк. Создайте кассира заново.");
     }, 0);
     return () => window.clearTimeout(timer);
   }, [created, remainingSeconds]);
@@ -315,8 +317,241 @@ export function OwnerKassaCashiers({
     return () => clearCopyAckTimer();
   }, []);
 
-  const pendingInvites = invites.filter((row) => row.status === "pending");
-  const otherInvites = invites.filter((row) => row.status !== "pending");
+  const body = (
+    <div id="owner-kassa-cashiers-panel" className={embedded ? "grid gap-4" : "panel-collapse-body"}>
+      {!embedded ? (
+        <p className="panel-muted">
+          Приложение NFCMENU «КАССА». Кассир задаёт пароль сам по ссылке активации, затем входит по
+          коду заведения и логину.
+        </p>
+      ) : null}
+
+      {error ? (
+        <p className="panel-danger-text text-sm leading-6" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {notice ? (
+        <p className="panel-ok-text text-sm leading-6" role="status">
+          {notice}
+        </p>
+      ) : null}
+
+      {created ? (
+        <div className="rounded-2xl border border-accent/30 bg-accent/10 px-4 py-4">
+          <p className="panel-eyebrow text-accent">Данные для входа кассира</p>
+          <p className="mt-2 text-sm font-semibold text-foreground">
+            {created.displayName.trim() || created.login}
+          </p>
+          <p className="mt-3 text-sm leading-6 text-foreground">
+            Передайте кассиру код заведения и логин. Пароль кассир придумает самостоятельно при
+            первом входе.
+          </p>
+
+          <div className="mt-4 grid gap-3">
+            <CredentialRow
+              label="Код заведения"
+              value={created.venueSlug}
+              onCopy={(event) =>
+                void copyText(event, created.venueSlug, "Код заведения скопирован")
+              }
+            />
+            <CredentialRow
+              label="Логин"
+              value={created.login}
+              onCopy={(event) => void copyText(event, created.login, "Логин скопирован")}
+            />
+          </div>
+
+          {copyAck ? (
+            <p className="panel-ok-text mt-3 text-sm leading-6" role="status">
+              {copyAck}
+            </p>
+          ) : null}
+
+          <div className="mt-4 rounded-2xl border border-line bg-background/70 px-3 py-3">
+            <p className="text-xs font-semibold tracking-[0.04em] text-muted uppercase">
+              Ссылка для первого входа
+            </p>
+            <p className="mt-1 text-xs leading-5 text-muted">
+              По ней кассир задаёт пароль один раз. Действует 48 часов · осталось{" "}
+              {formatRemaining(remainingSeconds)}.
+            </p>
+            <p className="mt-2 break-all text-xs text-muted">{created.inviteUrl}</p>
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+              {qrDataUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={qrDataUrl}
+                  alt="QR-код для задания пароля кассира"
+                  width={160}
+                  height={160}
+                  className="rounded-2xl border border-line bg-white p-2"
+                />
+              ) : (
+                <div className="h-[160px] w-[160px] animate-pulse rounded-2xl bg-card" />
+              )}
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={(event) => void copyInvite(event)}
+                  className="panel-btn panel-btn-ghost gap-2"
+                >
+                  <Copy className="size-4" aria-hidden="true" strokeWidth={1.75} />
+                  Скопировать ссылку
+                </button>
+                <button
+                  type="button"
+                  onClick={(event) => void shareInvite(event)}
+                  disabled={shareBusy}
+                  className="panel-btn panel-btn-ghost gap-2"
+                >
+                  <Share2 className="size-4" aria-hidden="true" strokeWidth={1.75} />
+                  {shareBusy ? "Открываем…" : "Поделиться"}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="mt-4 text-sm text-muted"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              clearCopyAckTimer();
+              setCopyAck("");
+              setInviteDeadlineMs(null);
+              setCreated(null);
+              setQrDataUrl(null);
+            }}
+          >
+            Скрыть карточку
+          </button>
+        </div>
+      ) : null}
+
+      <div className={embedded ? "grid gap-3" : "panel-nested"}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="panel-eyebrow text-accent">Добавить кассира</p>
+          {!showForm && !created ? (
+            <button
+              type="button"
+              onClick={() => {
+                setShowForm(true);
+                setError("");
+                setNotice("");
+              }}
+              className="panel-btn panel-btn-ghost"
+            >
+              Добавить кассира
+            </button>
+          ) : null}
+        </div>
+
+        {showForm ? (
+          <form
+            className="mt-2 grid gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void createInvite();
+            }}
+          >
+            <label className="grid gap-1.5 text-sm">
+              <span className="text-muted">Логин</span>
+              <input
+                value={login}
+                onChange={(event) => setLogin(event.target.value)}
+                className="panel-field"
+                placeholder="например, kasir1"
+                autoComplete="off"
+                spellCheck={false}
+                required
+              />
+            </label>
+            <label className="grid gap-1.5 text-sm">
+              <span className="text-muted">Отображаемое имя</span>
+              <input
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                className="panel-field"
+                placeholder="Например, Анна"
+                autoComplete="off"
+              />
+            </label>
+            <p className="text-xs leading-5 text-muted">
+              Пароль вы не задаёте и не видите — кассир придумает его сам при первом входе. Код
+              заведения:{" "}
+              <span className="font-semibold text-foreground">{venueSlug || "—"}</span>
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" disabled={creating} className="panel-btn panel-btn-primary">
+                {creating ? "Создаём…" : "Создать кассира"}
+              </button>
+              <button
+                type="button"
+                disabled={creating}
+                onClick={() => {
+                  setShowForm(false);
+                  setLogin("");
+                  setDisplayName("");
+                }}
+                className="panel-btn panel-btn-ghost"
+              >
+                Отмена
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between gap-3">
+          <p className="panel-eyebrow text-accent">Действующие кассиры</p>
+          <button type="button" onClick={() => void load()} className="text-xs text-muted">
+            Обновить
+          </button>
+        </div>
+
+        {cashiers === null ? (
+          <div className="mt-3 h-20 animate-pulse rounded-2xl bg-background" />
+        ) : cashiers.length === 0 ? (
+          <p className="mt-3 text-sm text-muted">Пока нет действующих кассиров.</p>
+        ) : (
+          <ul className="mt-3 grid gap-3">
+            {cashiers.map((cashier) => (
+              <li
+                key={cashier.id}
+                className="flex flex-col gap-3 rounded-2xl border border-line bg-background px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="text-[15px] font-semibold tracking-[-0.02em]">
+                    {cashier.displayName.trim() || cashier.login}
+                  </p>
+                  <p className="mt-1 text-[12px] text-muted">Логин: {cashier.login}</p>
+                  <p className="mt-1 text-[12px] text-muted">
+                    Создан {formatDate(cashier.createdAt)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busyId === cashier.id}
+                  onClick={() => void disableCashier(cashier)}
+                  className="panel-btn panel-btn-ghost shrink-0"
+                >
+                  {busyId === cashier.id ? "Отключаем…" : "Отключить"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+
+  if (embedded) {
+    return body;
+  }
 
   return (
     <section className="panel-card panel-card-flush mt-6">
@@ -332,267 +567,35 @@ export function OwnerKassaCashiers({
           className={`size-5 shrink-0 text-muted transition-transform ${collapsed ? "" : "rotate-180"}`}
         />
       </button>
-
-      {!collapsed ? (
-        <div id="owner-kassa-cashiers-panel" className="panel-collapse-body">
-          <p className="panel-muted">
-            Отдельное приложение NFCMENU «КАССА» для сотрудников. Не связано с Telegram-уведомлениями.
-            Кассир активирует аккаунт по одноразовой ссылке и задаёт пароль сам. Заказы те же, что в
-            меню и Telegram.
-          </p>
-
-          {error ? (
-            <p className="panel-danger-text text-sm leading-6" role="alert">
-              {error}
-            </p>
-          ) : null}
-          {notice ? (
-            <p className="panel-ok-text text-sm leading-6" role="status">
-              {notice}
-            </p>
-          ) : null}
-
-          {created ? (
-            <div className="panel-nested">
-              <p className="panel-eyebrow text-accent">Ссылка приглашения</p>
-              <p className="panel-muted mt-2">
-                Одноразовая ссылка для{" "}
-                <span className="text-foreground">{created.displayName || created.login}</span> (
-                <span className="text-foreground">{created.login}</span>). Действует{" "}
-                <span className="text-foreground">48 часов</span>. Показывается только сейчас — из базы
-                её восстановить нельзя.
-              </p>
-              <p className="mt-3 text-sm text-foreground">
-                Осталось {formatRemaining(remainingSeconds)}.
-              </p>
-              <p className="mt-2 break-all text-sm text-muted">{created.inviteUrl}</p>
-              {copyAck ? (
-                <p className="panel-ok-text mt-3 text-sm leading-6" role="status">
-                  {copyAck}
-                </p>
-              ) : null}
-              <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-start">
-                {qrDataUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={qrDataUrl}
-                    alt="QR-код приглашения кассира"
-                    width={220}
-                    height={220}
-                    className="rounded-2xl border border-line bg-white p-2"
-                  />
-                ) : (
-                  <div className="h-[220px] w-[220px] animate-pulse rounded-2xl bg-background" />
-                )}
-                <div className="flex flex-col gap-2">
-                  <button
-                    type="button"
-                    onClick={(event) => void copyInvite(event)}
-                    className="panel-btn panel-btn-ghost gap-2"
-                  >
-                    <Copy className="size-4" aria-hidden="true" strokeWidth={1.75} />
-                    Скопировать ссылку
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(event) => void shareInvite(event)}
-                    disabled={shareBusy}
-                    className="panel-btn panel-btn-ghost gap-2"
-                  >
-                    <Share2 className="size-4" aria-hidden="true" strokeWidth={1.75} />
-                    {shareBusy ? "Открываем…" : "Поделиться"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      clearCopyAckTimer();
-                      setCopyAck("");
-                      setInviteDeadlineMs(null);
-                      setCreated(null);
-                      setQrDataUrl(null);
-                    }}
-                    className="text-sm text-muted"
-                  >
-                    Скрыть ссылку
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : null}
-
-          <div className="panel-nested">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="panel-eyebrow text-accent">Добавить кассира</p>
-              {!showForm && !created ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowForm(true);
-                    setError("");
-                    setNotice("");
-                  }}
-                  className="panel-btn panel-btn-ghost"
-                >
-                  Добавить кассира
-                </button>
-              ) : null}
-            </div>
-
-            {showForm ? (
-              <form
-                className="mt-4 grid gap-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void createInvite();
-                }}
-              >
-                <label className="grid gap-1.5 text-sm">
-                  <span className="text-muted">Логин</span>
-                  <input
-                    value={login}
-                    onChange={(event) => setLogin(event.target.value)}
-                    className="panel-field"
-                    placeholder="например, kasir1"
-                    autoComplete="off"
-                    spellCheck={false}
-                    required
-                  />
-                </label>
-                <label className="grid gap-1.5 text-sm">
-                  <span className="text-muted">Отображаемое имя</span>
-                  <input
-                    value={displayName}
-                    onChange={(event) => setDisplayName(event.target.value)}
-                    className="panel-field"
-                    placeholder="Например, Анна"
-                    autoComplete="off"
-                  />
-                </label>
-                <p className="text-xs leading-5 text-muted">
-                  Логин: латиница, цифры, точка, _ и - (3–64). Ссылка одноразовая, 48 часов. Пароль
-                  задаёт кассир при активации.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="submit"
-                    disabled={creating}
-                    className="panel-btn panel-btn-primary"
-                  >
-                    {creating ? "Создаём…" : "Создать приглашение"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={creating}
-                    onClick={() => {
-                      setShowForm(false);
-                      setLogin("");
-                      setDisplayName("");
-                    }}
-                    className="panel-btn panel-btn-ghost"
-                  >
-                    Отмена
-                  </button>
-                </div>
-              </form>
-            ) : null}
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between gap-3">
-              <p className="panel-eyebrow text-accent">Кассиры</p>
-              <button type="button" onClick={() => void load()} className="text-xs text-muted">
-                Обновить
-              </button>
-            </div>
-
-            {cashiers === null ? (
-              <div className="mt-3 h-20 animate-pulse rounded-2xl bg-background" />
-            ) : cashiers.length === 0 ? (
-              <p className="mt-3 text-sm text-muted">Пока нет активированных кассиров.</p>
-            ) : (
-              <ul className="mt-3 grid gap-3">
-                {cashiers.map((cashier) => (
-                  <li
-                    key={cashier.id}
-                    className="flex flex-col gap-3 rounded-2xl border border-line bg-background px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-[15px] font-semibold tracking-[-0.02em]">
-                        {cashier.displayName.trim() || cashier.login}
-                      </p>
-                      <p className="mt-1 text-[12px] text-muted">
-                        Логин: {cashier.login} ·{" "}
-                        {cashier.active ? (
-                          <span className="text-accent">активен</span>
-                        ) : (
-                          <span className="text-[tomato]">отключён</span>
-                        )}
-                      </p>
-                      <p className="mt-1 text-[12px] text-muted">
-                        Создан {formatDate(cashier.createdAt)}
-                        {!cashier.active && cashier.disabledAt
-                          ? ` · отключён ${formatDate(cashier.disabledAt)}`
-                          : ""}
-                      </p>
-                    </div>
-                    {cashier.active ? (
-                      <button
-                        type="button"
-                        disabled={busyId === cashier.id}
-                        onClick={() => void disableCashier(cashier)}
-                        className="panel-btn panel-btn-ghost shrink-0"
-                      >
-                        {busyId === cashier.id ? "Отключаем…" : "Отключить"}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={busyId === cashier.id}
-                        onClick={() => void enableCashier(cashier)}
-                        className="panel-btn panel-btn-ghost shrink-0"
-                      >
-                        {busyId === cashier.id ? "Включаем…" : "Включить"}
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          {pendingInvites.length > 0 || otherInvites.length > 0 ? (
-            <div>
-              <p className="panel-eyebrow text-accent">Приглашения</p>
-              <ul className="mt-3 grid gap-3">
-                {[...pendingInvites, ...otherInvites].map((invite) => (
-                  <li
-                    key={invite.id}
-                    className="rounded-2xl border border-line bg-background px-4 py-3"
-                  >
-                    <p className="text-[15px] font-semibold tracking-[-0.02em]">
-                      {invite.displayName.trim() || invite.login}
-                    </p>
-                    <p className="mt-1 text-[12px] text-muted">
-                      Логин: {invite.login} · {inviteStatusLabel(invite.status)}
-                    </p>
-                    <p className="mt-1 text-[12px] text-muted">
-                      Создано {formatDate(invite.createdAt)}
-                      {invite.status === "pending"
-                        ? ` · до ${formatDate(invite.expiresAt)}`
-                        : invite.status === "used" && invite.consumedAt
-                          ? ` · активировано ${formatDate(invite.consumedAt)}`
-                          : ""}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      {!collapsed ? body : null}
     </section>
+  );
+}
+
+function CredentialRow({
+  label,
+  value,
+  onCopy,
+}: {
+  label: string;
+  value: string;
+  onCopy: (event: MouseEvent<HTMLButtonElement>) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2 rounded-2xl border border-line bg-background/80 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p className="text-xs text-muted">{label}</p>
+        <p className="mt-1 break-all text-[15px] font-semibold text-foreground">{value}</p>
+      </div>
+      <button
+        type="button"
+        onClick={onCopy}
+        className="panel-btn panel-btn-ghost gap-2 shrink-0"
+      >
+        <Copy className="size-4" aria-hidden="true" strokeWidth={1.75} />
+        Копировать
+      </button>
+    </div>
   );
 }
 
@@ -634,25 +637,6 @@ function isCashierRow(row: unknown): row is CashierRow {
     typeof value.active === "boolean" &&
     typeof value.createdAt === "string"
   );
-}
-
-function isInviteRow(row: unknown): row is InviteRow {
-  if (!row || typeof row !== "object") return false;
-  const value = row as Record<string, unknown>;
-  return (
-    typeof value.id === "string" &&
-    typeof value.login === "string" &&
-    typeof value.displayName === "string" &&
-    (value.status === "pending" || value.status === "expired" || value.status === "used") &&
-    typeof value.createdAt === "string" &&
-    typeof value.expiresAt === "string"
-  );
-}
-
-function inviteStatusLabel(status: InviteRow["status"]) {
-  if (status === "pending") return "ожидает активации";
-  if (status === "expired") return "истекло";
-  return "использовано";
 }
 
 function formatDate(value: string) {

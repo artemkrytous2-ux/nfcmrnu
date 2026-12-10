@@ -77,9 +77,13 @@ assert(migration.includes("owner_disable_cashier"), "migration has disable RPC")
 assert(migration.includes("owner_enable_cashier"), "migration has enable RPC");
 assert(migration.includes("assert_active_cashier_account"), "migration has assert RPC");
 
-assert(ui.includes("Кассиры (КАССА)"), "UI section title");
+assert(ui.includes("Действующие кассиры"), "UI active cashiers list");
+assert(ui.includes("Код заведения"), "UI venue code on create card");
+assert(ui.includes("Пароль кассир придумает самостоятельно"), "UI password self-set copy");
 assert(ui.includes("48 часов") || ui.includes("48"), "UI mentions TTL");
 assert(ui.includes("generateMarketingQr"), "reuses existing QR helper");
+assert(ui.includes("row.active"), "UI filters active cashiers");
+assert(!ui.includes("enableCashier"), "UI no re-enable disabled cashiers");
 assert(!ui.includes("createServiceRoleClient"), "UI has no service role");
 assert(!ui.includes("cashier-owner-server"), "UI does not import server invite lib");
 assert(!ui.includes("SUPABASE_SERVICE_ROLE"), "UI no service role env");
@@ -88,8 +92,17 @@ assert(!ui.includes("auth_user_id"), "UI no auth_user_id");
 assert(!ui.includes("users.nfcmenu.internal"), "UI no synthetic email");
 assert(ui.includes("window.confirm"), "confirm dangerous actions");
 
-assert(lazy.includes("LazyOwnerKassaCashiers"), "lazy export");
-assert(adminPanel.includes("LazyOwnerKassaCashiers"), "wired into admin panel");
-assert(adminPanel.includes("LazyOwnerTelegramNotifications"), "telegram section kept separate");
+const notificationsUi = readFileSync(join(root, "src/components/owner-notifications.tsx"), "utf8");
+assert(notificationsUi.includes("Уведомления"), "notifications section title");
+assert(notificationsUi.includes("двум каналам"), "dual-channel hint");
+assert(notificationsUi.includes("OwnerTelegramNotifications"), "telegram channel nested");
+assert(notificationsUi.includes("OwnerKassaCashiers"), "kassa channel nested");
+
+assert(lazy.includes("LazyOwnerNotifications"), "lazy notifications export");
+assert(adminPanel.includes("LazyOwnerNotifications"), "wired into admin panel");
+assert(!adminPanel.includes("LazyOwnerKassaCashiers"), "standalone kassa section removed");
+assert(!adminPanel.includes("LazyOwnerTelegramNotifications"), "standalone telegram section removed");
+
+assert(inviteRoute.includes("venueSlug"), "invite API returns venueSlug");
 
 console.log("cashier-owner.check: OK");

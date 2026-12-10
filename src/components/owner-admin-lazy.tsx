@@ -7,8 +7,7 @@ import type { MenuTheme } from "@/lib/menu-theme";
 import { getSupabase } from "@/lib/supabase";
 
 const MESSAGES_COLLAPSE_KEY = "nfcmenu.owner.messages.collapsed";
-const TELEGRAM_COLLAPSE_KEY = "nfcmenu.owner.telegram.collapsed";
-const KASSA_CASHIERS_COLLAPSE_KEY = "nfcmenu.owner.kassa-cashiers.collapsed";
+const NOTIFICATIONS_COLLAPSE_KEY = "nfcmenu.owner.notifications.collapsed";
 
 const sectionLoadingClass = "mt-6 h-14 animate-pulse rounded-2xl border border-line bg-card";
 
@@ -34,21 +33,10 @@ const OwnerMessages = dynamic(
   },
 );
 
-const OwnerTelegramNotifications = dynamic(
+const OwnerNotifications = dynamic(
   () =>
-    import("@/components/owner-telegram-notifications").then((mod) => ({
-      default: mod.OwnerTelegramNotifications,
-    })),
-  {
-    ssr: false,
-    loading: () => <div className={sectionLoadingClass} aria-hidden="true" />,
-  },
-);
-
-const OwnerKassaCashiers = dynamic(
-  () =>
-    import("@/components/owner-kassa-cashiers").then((mod) => ({
-      default: mod.OwnerKassaCashiers,
+    import("@/components/owner-notifications").then((mod) => ({
+      default: mod.OwnerNotifications,
     })),
   {
     ssr: false,
@@ -154,9 +142,9 @@ export function LazyOwnerMessages() {
   return <OwnerMessages startExpanded />;
 }
 
-/** Loads telegram chunk on first expand (or if the user left it expanded). */
-export function LazyOwnerTelegramNotifications() {
-  const [armed, setArmed] = useState(() => wasSectionExpanded(TELEGRAM_COLLAPSE_KEY));
+/** Loads notifications chunk (Telegram + КАССА) on first expand. */
+export function LazyOwnerNotifications({ venueSlug }: { venueSlug: string }) {
+  const [armed, setArmed] = useState(() => wasSectionExpanded(NOTIFICATIONS_COLLAPSE_KEY));
 
   if (!armed) {
     return (
@@ -164,48 +152,21 @@ export function LazyOwnerTelegramNotifications() {
         <button
           type="button"
           onClick={() => {
-            writeCollapsedPreference(TELEGRAM_COLLAPSE_KEY, false);
+            writeCollapsedPreference(NOTIFICATIONS_COLLAPSE_KEY, false);
             setArmed(true);
           }}
           aria-expanded={false}
-          aria-controls="owner-telegram-panel"
+          aria-controls="owner-notifications-panel"
           className="panel-collapse-trigger"
         >
-          <span className="panel-section-title">Уведомления в Telegram</span>
+          <span className="panel-section-title">Уведомления</span>
           <ChevronDown className="size-5 shrink-0 text-muted" />
         </button>
       </section>
     );
   }
 
-  return <OwnerTelegramNotifications startExpanded />;
-}
-
-/** Loads KASSA cashiers chunk on first expand (separate from Telegram). */
-export function LazyOwnerKassaCashiers() {
-  const [armed, setArmed] = useState(() => wasSectionExpanded(KASSA_CASHIERS_COLLAPSE_KEY));
-
-  if (!armed) {
-    return (
-      <section className="panel-card panel-card-flush mt-6">
-        <button
-          type="button"
-          onClick={() => {
-            writeCollapsedPreference(KASSA_CASHIERS_COLLAPSE_KEY, false);
-            setArmed(true);
-          }}
-          aria-expanded={false}
-          aria-controls="owner-kassa-cashiers-panel"
-          className="panel-collapse-trigger"
-        >
-          <span className="panel-section-title">Кассиры (КАССА)</span>
-          <ChevronDown className="size-5 shrink-0 text-muted" />
-        </button>
-      </section>
-    );
-  }
-
-  return <OwnerKassaCashiers startExpanded />;
+  return <OwnerNotifications venueSlug={venueSlug} startExpanded />;
 }
 
 function readCollapsedPreference(key: string) {

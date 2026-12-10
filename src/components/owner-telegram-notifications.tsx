@@ -41,9 +41,12 @@ function writeCollapsedPreference(collapsed: boolean) {
 
 export function OwnerTelegramNotifications({
   startExpanded = false,
+  embedded = false,
 }: {
   /** When true, open immediately (lazy mount after user click / restored preference). */
   startExpanded?: boolean;
+  /** Nested under «Уведомления» — no outer panel chrome. */
+  embedded?: boolean;
 } = {}) {
   const [recipients, setRecipients] = useState<TelegramRecipient[] | null>(null);
   const [pendingLink, setPendingLink] = useState<PendingLink | null>(null);
@@ -52,7 +55,7 @@ export function OwnerTelegramNotifications({
   const [creating, setCreating] = useState(false);
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(() =>
-    startExpanded ? false : readCollapsedPreference(),
+    embedded || startExpanded ? false : readCollapsedPreference(),
   );
   const ready = true;
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -211,28 +214,15 @@ export function OwnerTelegramNotifications({
     return () => window.clearTimeout(timer);
   }, [pendingLink, remainingSeconds]);
 
-  return (
-    <section className="panel-card panel-card-flush mt-6">
-      <button
-        type="button"
-        onClick={toggleCollapsed}
-        aria-expanded={ready ? !collapsed : false}
-        aria-controls="owner-telegram-panel"
-        className="panel-collapse-trigger"
-      >
-        <span className="panel-section-title">Уведомления в Telegram</span>
-        <ChevronDown
-          className={`size-5 shrink-0 text-muted transition-transform ${collapsed ? "" : "rotate-180"}`}
-        />
-      </button>
-
-      {!collapsed ? (
-        <div id="owner-telegram-panel" className="panel-collapse-body">
-          <p className="panel-muted">
-            Одна ссылка для всех сотрудников: подключите Telegram, чтобы получать уведомления о новых
-            заказах и работать с ними в боте. Не связано с кнопками «Связаться с кассиром» у гостя (они
-            в «Способах оплаты»).
-          </p>
+  const body = (
+        <div id="owner-telegram-panel" className={embedded ? "grid gap-4" : "panel-collapse-body"}>
+          {!embedded ? (
+            <p className="panel-muted">
+              Одна ссылка для всех сотрудников: подключите Telegram, чтобы получать уведомления о новых
+              заказах и работать с ними в боте. Не связано с кнопками «Связаться с кассиром» у гостя (они
+              в «Способах оплаты»).
+            </p>
+          ) : null}
           {error ? (
             <p className="panel-danger-text text-sm leading-6" role="alert">
               {error}
@@ -244,7 +234,7 @@ export function OwnerTelegramNotifications({
             </p>
           ) : null}
 
-          <div className="panel-nested">
+          <div className={embedded ? "grid gap-3" : "panel-nested"}>
             <p className="panel-eyebrow text-accent">Подключить Telegram</p>
             <p className="panel-muted mt-2">
               Нажмите «Подключить Telegram», откройте ссылку в приложении и нажмите{" "}
@@ -341,7 +331,27 @@ export function OwnerTelegramNotifications({
             )}
           </div>
         </div>
-      ) : null}
+  );
+
+  if (embedded) {
+    return body;
+  }
+
+  return (
+    <section className="panel-card panel-card-flush mt-6">
+      <button
+        type="button"
+        onClick={toggleCollapsed}
+        aria-expanded={ready ? !collapsed : false}
+        aria-controls="owner-telegram-panel"
+        className="panel-collapse-trigger"
+      >
+        <span className="panel-section-title">Уведомления в Telegram</span>
+        <ChevronDown
+          className={`size-5 shrink-0 text-muted transition-transform ${collapsed ? "" : "rotate-180"}`}
+        />
+      </button>
+      {!collapsed ? body : null}
     </section>
   );
 }

@@ -4,10 +4,9 @@ import { useMemo, useState } from "react";
 import { ChevronDown, Eye, EyeOff, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { DishPhoto } from "@/components/dish-photo";
 import {
-  LazyOwnerKassaCashiers,
   LazyOwnerMarketingSection,
   LazyOwnerMessages,
-  LazyOwnerTelegramNotifications,
+  LazyOwnerNotifications,
 } from "@/components/owner-admin-lazy";
 import {
   panelBtnAccentOutlineClass,
@@ -761,9 +760,9 @@ function MenuEditor({
                     <span className="font-medium text-foreground">«Способах оплаты»</span>.
                   </li>
                   <li>
-                    Привяжите{" "}
-                    <span className="font-medium text-foreground">«Уведомления в Telegram»</span>, чтобы
-                    заказы сразу поступали кассиру или на кухню.
+                    Настройте{" "}
+                    <span className="font-medium text-foreground">«Уведомления»</span> (Telegram и/или
+                    КАССА), чтобы заказы сразу поступали кассиру или на кухню.
                   </li>
                   <li>
                     Нажмите <span className="font-medium text-foreground">«Посмотреть сайт»</span> и
@@ -802,9 +801,9 @@ function MenuEditor({
                     </em>
                   </li>
                   <li>
-                    <span className="font-medium text-foreground">Уведомления в Telegram</span>
+                    <span className="font-medium text-foreground">Уведомления</span>
                     {" — "}
-                    привязка бота, куда мгновенно поступают новые заказы.
+                    Telegram и приложение КАССА: независимые каналы о новых заказах.
                   </li>
                   <li>
                     <span className="font-medium text-foreground">Сообщения</span>
@@ -1374,8 +1373,7 @@ function MenuEditor({
             onSaveContact: () => void saveVenueSettings("contact"),
           }}
         />
-        <LazyOwnerTelegramNotifications />
-        <LazyOwnerKassaCashiers />
+        <LazyOwnerNotifications venueSlug={site?.slug ?? ""} />
       </div>
     );
   }

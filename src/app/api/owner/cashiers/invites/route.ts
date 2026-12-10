@@ -66,6 +66,7 @@ export async function POST(request: Request) {
     inviteId: result.inviteId,
     login: result.login,
     displayName: result.displayName,
+    venueSlug: business.slug,
     inviteUrl: result.inviteUrl,
     expiresAt: result.expiresAt,
     expiresInSeconds: result.expiresInSeconds,

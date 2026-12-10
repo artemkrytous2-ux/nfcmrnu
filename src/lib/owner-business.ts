@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type OwnerBusinessRow = {
   id: string;
+  slug: string;
   is_blocked: boolean;
   is_archived: boolean;
 };
@@ -13,7 +14,7 @@ export async function loadOwnBusiness(
 ): Promise<OwnerBusinessRow | null> {
   const { data, error } = await supabase
     .from("businesses")
-    .select("id, is_blocked, is_archived")
+    .select("id, slug, is_blocked, is_archived")
     .eq("owner_id", ownerId)
     .maybeSingle();
 
@@ -21,6 +22,7 @@ export async function loadOwnBusiness(
 
   return {
     id: data.id,
+    slug: typeof data.slug === "string" ? data.slug.trim().toLowerCase() : "",
     is_blocked: data.is_blocked === true,
     is_archived: data.is_archived === true,
   };

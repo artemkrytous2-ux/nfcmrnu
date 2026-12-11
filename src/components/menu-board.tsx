@@ -6,6 +6,7 @@ import { AddDishButton, OrderCart } from "@/components/order-cart";
 import { formatPrice, type Dish, type MenuState } from "@/lib/menu";
 import { venuePhoneHref } from "@/lib/order";
 import { menuPhotoUrl } from "@/lib/photos";
+import { PublicMenuPoweredBy } from "@/components/public-menu-powered-by";
 import { useCart } from "@/lib/use-cart";
 
 /** First-row cards (2 cols × 2) on a phone — high priority, rest stay lazy. */
@@ -261,18 +262,7 @@ export function MenuBoard({
         </div>
       ) : null}
 
-      {showPoweredBy ? (
-        <p className="mt-6 text-center">
-          <a
-            href="https://nfcmenu.pro"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[11px] leading-4 tracking-[0.01em] text-muted/80 underline-offset-2 hover:text-muted hover:underline"
-          >
-            Работает на NFCMENU
-          </a>
-        </p>
-      ) : null}
+      {showPoweredBy ? <PublicMenuPoweredBy /> : null}
     </div>
   );
 }

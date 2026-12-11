@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { MenuBoard } from "@/components/menu-board";
+import { PublicMenuPoweredBy } from "@/components/public-menu-powered-by";
 import { menuTheme, menuThemeClass } from "@/lib/menu-theme";
 import type { PublicMenuData } from "@/lib/public-menu";
 import { usePublicMenu } from "@/lib/use-public-menu";
@@ -65,16 +66,7 @@ function PublicMenuView({
       ) : unavailable || !menu ? (
         <div className="mx-auto w-full max-w-[440px] px-4 pt-16 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]">
           <p className="text-[22px] leading-none font-extrabold tracking-[-0.03em] uppercase">Меню недоступно</p>
-          <p className="mt-8 text-center">
-            <a
-              href="https://nfcmenu.pro"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[11px] leading-4 tracking-[0.01em] text-muted/80 underline-offset-2 hover:text-muted hover:underline"
-            >
-              Работает на NFCMENU
-            </a>
-          </p>
+          <PublicMenuPoweredBy />
         </div>
       ) : kind === "beauty" ? (
         <BeautySite menu={menu} />

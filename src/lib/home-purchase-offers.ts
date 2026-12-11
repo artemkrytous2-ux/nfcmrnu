@@ -64,7 +64,7 @@ export function homePurchaseTelegramMessage(offer: HomePurchaseOffer): string {
   if (offer.code === "months6_4490") {
     return `Здравствуйте! Хочу подключить NFCMENU на 6 месяцев за ${price}. Подскажите, как оформить подключение?`;
   }
-  return `Здравствуйте! Хочу заказать настройку сайта под ключ за ${price}. Подскажите, как оформить заказ?`;
+  return `Здравствуйте! Хочу заказать настройку сайта под ключ за ${price} (разовая оплата, отдельно от подписки, перенос до 20 блюд). Подскажите, как оформить заказ?`;
 }
 
 /** Opens personal Telegram with a prepared (not auto-sent) message. */

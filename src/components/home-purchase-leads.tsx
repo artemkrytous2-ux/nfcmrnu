@@ -191,6 +191,11 @@ function HomePurchaseLeadModal({
             <p className="mt-4 rounded-2xl border border-line bg-background px-4 py-3 text-sm text-foreground">
               <span className="font-semibold">{offer.title}</span>
               <span className="text-muted"> · {offer.amountRub.toLocaleString("ru-RU")} ₽</span>
+              {offerCode === "site_setup_1490" ? (
+                <span className="mt-2 block text-[13px] leading-5 text-muted">
+                  Разовая оплата, отдельно от подписки. Перенос до 20 блюд; свыше 20 — индивидуальный расчёт.
+                </span>
+              ) : null}
             </p>
 
             <label htmlFor={inputId} className="mt-5 block text-sm font-medium text-foreground">

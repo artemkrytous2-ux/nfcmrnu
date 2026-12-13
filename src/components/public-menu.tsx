@@ -53,16 +53,32 @@ function PublicMenuView({
   initial: PublicMenuData;
   preview: string | null;
 }) {
-  const { menu, theme, kind, ready, unavailable, promptEnabled } = usePublicMenu(slug, initial);
+  const { menu, theme, kind, ready, unavailable, promptEnabled, loadError, loadErrorMessage, retry } =
+    usePublicMenu(slug, initial);
   const shown = preview === null ? theme : menuTheme(preview);
 
   return (
     <div className={`guest ${menuThemeClass(shown)} min-h-full`}>
-      {ready && menu && !unavailable && promptEnabled ? (
+      {ready && menu && !unavailable && !loadError && promptEnabled ? (
         <VenueInstallPrompt slug={slug} enabled={promptEnabled} />
       ) : null}
       {!ready ? (
         <MenuBoard menu={null} ready={false} cartScope={slug} showPoweredBy />
+      ) : loadError ? (
+        <div className="mx-auto w-full max-w-[440px] px-4 pt-16 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]">
+          <p className="text-[22px] leading-none font-extrabold tracking-[-0.03em] uppercase">Нет соединения</p>
+          <p className="mt-4 text-[15px] leading-6 text-muted" role="alert">
+            {loadErrorMessage}
+          </p>
+          <button
+            type="button"
+            onClick={retry}
+            className="mt-6 inline-flex h-11 items-center justify-center rounded-full bg-foreground px-5 text-[15px] font-semibold text-background"
+          >
+            Повторить
+          </button>
+          <PublicMenuPoweredBy />
+        </div>
       ) : unavailable || !menu ? (
         <div className="mx-auto w-full max-w-[440px] px-4 pt-16 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]">
           <p className="text-[22px] leading-none font-extrabold tracking-[-0.03em] uppercase">Меню недоступно</p>

@@ -1,14 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { Session } from "@supabase/supabase-js";
+import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import Link from "next/link";
 import { SuperadminHome } from "@/components/superadmin-home";
 import { SuperadminInboxBell } from "@/components/superadmin-inbox-bell";
 import { authFieldClass, authPrimaryButton } from "@/components/auth-frame";
+import { ConnectionRetryPanel } from "@/components/connection-retry-panel";
+import {
+  CONNECTION_BOOT_MESSAGE,
+  createConnectionBootWatch,
+} from "@/lib/connection-boot";
 import { getSupabase } from "@/lib/supabase";
 
-type Phase = "checking" | "signedOut" | "allowed" | "denied" | "error";
+type Phase = "checking" | "signedOut" | "allowed" | "denied" | "error" | "connectionError";
 
 type SessionStatus = "superadmin" | "forbidden" | "anonymous" | "error";
 
@@ -21,11 +26,16 @@ export function SuperadminGate() {
   const [gateError, setGateError] = useState("");
   const [pending, setPending] = useState(false);
   const signedInUserId = useRef<string | null>(null);
+  const phaseRef = useRef<Phase>("checking");
+  const accessRequest = useRef(0);
+  const attemptRef = useRef(0);
+  const runBootRef = useRef<() => void>(() => {});
+
+  phaseRef.current = phase;
 
   useEffect(() => {
     let active = true;
-    let request = 0;
-    let supabase;
+    let supabase: SupabaseClient;
     try {
       supabase = getSupabase();
     } catch {
@@ -34,29 +44,28 @@ export function SuperadminGate() {
       return;
     }
 
-    const applySession = (session: Session | null) => {
+    const watch = createConnectionBootWatch(() => {
       if (!active) return;
-      if (!session) {
-        signedInUserId.current = null;
-        setAccountEmail("");
-        setPhase("signedOut");
-        return;
-      }
+      if (phaseRef.current !== "checking") return;
+      setGateError(CONNECTION_BOOT_MESSAGE);
+      setPhase("connectionError");
+    });
 
-      setAccountEmail(session.user.email ?? "");
-      if (signedInUserId.current === session.user.id) return;
-
-      signedInUserId.current = session.user.id;
-      setPhase("checking");
-      window.setTimeout(() => {
-        if (active) void confirmAccess(++request);
-      }, 0);
-    };
-
-    const confirmAccess = async (current: number) => {
+    const confirmAccess = async (attempt: number) => {
+      const current = ++accessRequest.current;
       const { data: userData, error: userError } = await supabase.auth.getUser();
-      if (!active || current !== request) return;
+      if (!active || !watch.isCurrent(attempt) || current !== accessRequest.current) return;
+      if (isConnectionError(phaseRef.current)) return;
+
       if (userError || !userData.user) {
+        // Network/API failure — keep tokens; show retry. Do not treat as signed out.
+        if (userError) {
+          watch.disarm();
+          setGateError(CONNECTION_BOOT_MESSAGE);
+          setPhase("connectionError");
+          return;
+        }
+        watch.disarm();
         signedInUserId.current = null;
         setAccountEmail("");
         setPhase("signedOut");
@@ -65,8 +74,11 @@ export function SuperadminGate() {
 
       const { data: sessionData } = await supabase.auth.getSession();
       const token = sessionData.session?.access_token;
-      if (!active || current !== request) return;
+      if (!active || !watch.isCurrent(attempt) || current !== accessRequest.current) return;
+      if (isConnectionError(phaseRef.current)) return;
+
       if (!token) {
+        watch.disarm();
         signedInUserId.current = null;
         setPhase("signedOut");
         return;
@@ -79,48 +91,94 @@ export function SuperadminGate() {
           cache: "no-store",
         });
       } catch {
-        if (!active || current !== request) return;
-        setGateError("Не удалось проверить доступ. Обновите страницу.");
-        setPhase("error");
+        if (!active || !watch.isCurrent(attempt) || current !== accessRequest.current) return;
+        watch.disarm();
+        setGateError(CONNECTION_BOOT_MESSAGE);
+        setPhase("connectionError");
         return;
       }
 
       const payload = (await response.json().catch(() => null)) as { status?: SessionStatus } | null;
-      if (!active || current !== request) return;
+      if (!active || !watch.isCurrent(attempt) || current !== accessRequest.current) return;
+      if (isConnectionError(phaseRef.current)) return;
 
       if (payload?.status === "superadmin") {
+        watch.disarm();
         setGateError("");
         setPhase("allowed");
         return;
       }
       if (payload?.status === "forbidden") {
+        watch.disarm();
         setGateError("");
         setPhase("denied");
         return;
       }
       if (payload?.status === "anonymous") {
+        watch.disarm();
         signedInUserId.current = null;
         setPhase("signedOut");
         return;
       }
 
-      setGateError("Не удалось проверить доступ. Обновите страницу.");
-      setPhase("error");
+      watch.disarm();
+      setGateError(CONNECTION_BOOT_MESSAGE);
+      setPhase("connectionError");
     };
 
-    void supabase.auth.getSession().then(({ data }) => {
-      applySession(data.session);
-    });
+    const applySession = (session: Session | null, attempt: number) => {
+      if (!active || !watch.isCurrent(attempt)) return;
+      if (isConnectionError(phaseRef.current)) return;
+
+      if (!session) {
+        watch.disarm();
+        signedInUserId.current = null;
+        setAccountEmail("");
+        setPhase("signedOut");
+        return;
+      }
+
+      setAccountEmail(session.user.email ?? "");
+      if (signedInUserId.current === session.user.id) return;
+
+      signedInUserId.current = session.user.id;
+      setPhase("checking");
+      watch.kick(attempt);
+      window.setTimeout(() => {
+        if (active && watch.isCurrent(attempt)) void confirmAccess(attempt);
+      }, 0);
+    };
+
+    const runBoot = () => {
+      const attempt = watch.beginAttempt();
+      attemptRef.current = attempt;
+      signedInUserId.current = null;
+      setGateError("");
+      setPhase("checking");
+      void supabase.auth.getSession().then(({ data }) => {
+        applySession(data.session, attempt);
+      });
+    };
+    runBootRef.current = runBoot;
+
+    runBoot();
 
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      applySession(session);
+      if (!active) return;
+      if (isConnectionError(phaseRef.current)) return;
+      applySession(session, attemptRef.current);
     });
 
     return () => {
       active = false;
+      watch.dispose();
       data.subscription.unsubscribe();
     };
   }, []);
+
+  const retryConnection = () => {
+    runBootRef.current();
+  };
 
   const signIn = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -149,6 +207,10 @@ export function SuperadminGate() {
     setPassword("");
     setPending(false);
   };
+
+  if (phase === "connectionError") {
+    return <ConnectionRetryPanel message={gateError || CONNECTION_BOOT_MESSAGE} onRetry={retryConnection} />;
+  }
 
   if (phase === "checking") {
     return (
@@ -269,11 +331,18 @@ export function SuperadminGate() {
             <p className="text-sm text-accent" role="alert">
               {gateError}
             </p>
+            <button type="button" className={`${authPrimaryButton} mt-6 max-w-xs`} onClick={retryConnection}>
+              Повторить
+            </button>
           </section>
         </div>
       ) : null}
     </div>
   );
+}
+
+function isConnectionError(phase: Phase) {
+  return phase === "connectionError";
 }
 
 function loginError(message: string) {

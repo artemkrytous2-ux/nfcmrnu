@@ -1,15 +1,27 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { Session } from "@supabase/supabase-js";
+import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import Link from "next/link";
 import { AdminInstallPrompt } from "@/components/admin-install-prompt";
 import { AdminPanel } from "@/components/admin-panel";
 import { authFieldClass, authPrimaryButton, authSecondaryLink } from "@/components/auth-frame";
+import { ConnectionRetryPanel } from "@/components/connection-retry-panel";
 import { PasswordField } from "@/components/password-field";
+import {
+  CONNECTION_BOOT_MESSAGE,
+  createConnectionBootWatch,
+} from "@/lib/connection-boot";
 import { getSupabase } from "@/lib/supabase";
 
-type Phase = "checking" | "signedOut" | "checkingBusiness" | "ready" | "missing" | "error";
+type Phase =
+  | "checking"
+  | "signedOut"
+  | "checkingBusiness"
+  | "ready"
+  | "missing"
+  | "error"
+  | "connectionError";
 
 export function OwnerGate() {
   const [phase, setPhase] = useState<Phase>("checking");
@@ -22,11 +34,16 @@ export function OwnerGate() {
   const [gateError, setGateError] = useState("");
   const [pending, setPending] = useState(false);
   const signedInUserId = useRef<string | null>(null);
+  const phaseRef = useRef<Phase>("checking");
+  const businessRequest = useRef(0);
+  const attemptRef = useRef(0);
+  const runBootRef = useRef<() => void>(() => {});
+
+  phaseRef.current = phase;
 
   useEffect(() => {
     let active = true;
-    let request = 0;
-    let supabase;
+    let supabase: SupabaseClient;
     try {
       supabase = getSupabase();
     } catch {
@@ -34,10 +51,52 @@ export function OwnerGate() {
       setPhase("error");
       return;
     }
-
-    const applySession = (session: Session | null) => {
+    const watch = createConnectionBootWatch(() => {
       if (!active) return;
+      const current = phaseRef.current;
+      if (current !== "checking" && current !== "checkingBusiness") return;
+      setGateError(CONNECTION_BOOT_MESSAGE);
+      setPhase("connectionError");
+    });
+    const loadBusiness = async (ownerId: string, attempt: number) => {
+      const current = ++businessRequest.current;
+      const { data, error } = await supabase
+        .from("businesses")
+        .select("id")
+        .eq("owner_id", ownerId)
+        .maybeSingle();
+
+      if (!active || !watch.isCurrent(attempt) || current !== businessRequest.current) return;
+      if (isConnectionError(phaseRef.current)) return;
+
+      const foundId = data && typeof data.id === "string" ? data.id : null;
+      if (error) {
+        watch.disarm();
+        setBusinessId(null);
+        setGateError(CONNECTION_BOOT_MESSAGE);
+        setPhase("connectionError");
+        return;
+      }
+      if (data && !foundId) {
+        watch.disarm();
+        setBusinessId(null);
+        setGateError("Не удалось проверить заведение. Обновите страницу.");
+        setPhase("error");
+        return;
+      }
+
+      watch.disarm();
+      setGateError("");
+      setBusinessId(foundId);
+      setPhase(foundId ? "ready" : "missing");
+    };
+
+    const applySession = (session: Session | null, attempt: number) => {
+      if (!active || !watch.isCurrent(attempt)) return;
+      if (isConnectionError(phaseRef.current)) return;
+
       if (!session) {
+        watch.disarm();
         signedInUserId.current = null;
         setUserId(null);
         setBusinessId(null);
@@ -47,51 +106,49 @@ export function OwnerGate() {
       }
 
       setAccountEmail(session.user.email ?? "");
+      // Same user may arrive from getSession + onAuthStateChange — do not disarm
+      // or restart loadBusiness while the first boot is still in flight.
       if (signedInUserId.current === session.user.id) return;
 
       signedInUserId.current = session.user.id;
       setUserId(session.user.id);
       setPhase("checkingBusiness");
+      watch.kick(attempt);
       window.setTimeout(() => {
-        if (active) void loadBusiness(session.user.id);
+        if (active && watch.isCurrent(attempt)) void loadBusiness(session.user.id, attempt);
       }, 0);
     };
 
-    const loadBusiness = async (ownerId: string) => {
-      const current = ++request;
-      const { data, error } = await supabase
-        .from("businesses")
-        .select("id")
-        .eq("owner_id", ownerId)
-        .maybeSingle();
-
-      if (!active || current !== request) return;
-      const foundId = data && typeof data.id === "string" ? data.id : null;
-      if (error || (data && !foundId)) {
-        setBusinessId(null);
-        setGateError("Не удалось проверить заведение. Обновите страницу.");
-        setPhase("error");
-        return;
-      }
-
+    const runBoot = () => {
+      const attempt = watch.beginAttempt();
+      attemptRef.current = attempt;
       setGateError("");
-      setBusinessId(foundId);
-      setPhase(foundId ? "ready" : "missing");
+      setPhase("checking");
+      void supabase.auth.getSession().then(({ data }) => {
+        applySession(data.session, attempt);
+      });
     };
+    runBootRef.current = runBoot;
 
-    void supabase.auth.getSession().then(({ data }) => {
-      applySession(data.session);
-    });
+    runBoot();
 
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      applySession(session);
+      if (!active) return;
+      if (isConnectionError(phaseRef.current)) return;
+      applySession(session, attemptRef.current);
     });
 
     return () => {
       active = false;
+      watch.dispose();
       data.subscription.unsubscribe();
     };
   }, []);
+
+  const retryConnection = () => {
+    signedInUserId.current = null;
+    runBootRef.current();
+  };
 
   const signIn = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -119,6 +176,10 @@ export function OwnerGate() {
     setPassword("");
     setPending(false);
   };
+
+  if (phase === "connectionError") {
+    return <ConnectionRetryPanel message={gateError || CONNECTION_BOOT_MESSAGE} onRetry={retryConnection} />;
+  }
 
   if (phase === "checking" || phase === "checkingBusiness") {
     return (
@@ -228,11 +289,18 @@ export function OwnerGate() {
             <p className="text-sm text-accent" role="alert">
               {gateError}
             </p>
+            <button type="button" className={`${authPrimaryButton} mt-6 max-w-xs`} onClick={retryConnection}>
+              Повторить
+            </button>
           </section>
         </div>
       ) : null}
     </div>
   );
+}
+
+function isConnectionError(phase: Phase) {
+  return phase === "connectionError";
 }
 
 function loginError(message: string) {

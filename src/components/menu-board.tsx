@@ -141,11 +141,6 @@ export function MenuBoard({
               {menu.venue.subDescription.trimEnd()}
             </p>
           ) : null}
-          {ordersEnabled ? (
-            <p className="mt-4 text-[15px] leading-6 text-muted">
-              Собери заказ здесь — кассир получит его в Telegram или MAX.
-            </p>
-          ) : null}
         </>
       ) : (
         <div className="space-y-3">

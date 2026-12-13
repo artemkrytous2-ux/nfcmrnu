@@ -1,16 +1,28 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { Session } from "@supabase/supabase-js";
+import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { authFieldClass, authPrimaryButton, authSecondaryLink } from "@/components/auth-frame";
+import { ConnectionRetryPanel } from "@/components/connection-retry-panel";
 import { DemoEditor } from "@/components/demo-editor";
 import { PasswordField } from "@/components/password-field";
+import {
+  CONNECTION_BOOT_MESSAGE,
+  createConnectionBootWatch,
+} from "@/lib/connection-boot";
 import { isExistingAccountError, validateOwnerAccount } from "@/lib/owner-account";
 import { getSupabase } from "@/lib/supabase";
 
-type Phase = "checking" | "signedOut" | "checkingBusiness" | "demoReady" | "redirecting" | "error";
+type Phase =
+  | "checking"
+  | "signedOut"
+  | "checkingBusiness"
+  | "demoReady"
+  | "redirecting"
+  | "error"
+  | "connectionError";
 type Mode = "login" | "register";
 
 export function TryGate() {
@@ -27,10 +39,15 @@ export function TryGate() {
   const [pending, setPending] = useState(false);
   const signedInUserId = useRef<string | null>(null);
   const businessRequest = useRef(0);
+  const phaseRef = useRef<Phase>("checking");
+  const attemptRef = useRef(0);
+  const runBootRef = useRef<() => void>(() => {});
+
+  phaseRef.current = phase;
 
   useEffect(() => {
     let active = true;
-    let supabase;
+    let supabase: SupabaseClient;
     try {
       supabase = getSupabase();
     } catch {
@@ -39,10 +56,66 @@ export function TryGate() {
       return;
     }
 
-    const applyAuthenticated = async (session: Session) => {
-      const { data: userData, error: userError } = await supabase.auth.getUser();
+    const watch = createConnectionBootWatch(() => {
       if (!active) return;
-      if (userError || !userData.user || userData.user.id !== session.user.id) {
+      const current = phaseRef.current;
+      if (current !== "checking" && current !== "checkingBusiness") return;
+      setGateError(CONNECTION_BOOT_MESSAGE);
+      setPhase("connectionError");
+    });
+
+    const loadBusiness = async (ownerId: string, attempt: number) => {
+      const current = ++businessRequest.current;
+      const { data, error } = await supabase
+        .from("businesses")
+        .select("id")
+        .eq("owner_id", ownerId)
+        .maybeSingle();
+
+      if (!active || !watch.isCurrent(attempt) || current !== businessRequest.current) return;
+      if (isConnectionError(phaseRef.current)) return;
+
+      const foundId = data && typeof data.id === "string" ? data.id : null;
+      if (error) {
+        watch.disarm();
+        setGateError(CONNECTION_BOOT_MESSAGE);
+        setPhase("connectionError");
+        return;
+      }
+      if (data && !foundId) {
+        watch.disarm();
+        setGateError("Не удалось проверить заведение. Обновите страницу.");
+        setPhase("error");
+        return;
+      }
+
+      setGateError("");
+      if (foundId) {
+        watch.disarm();
+        setDemoUserId(null);
+        setPhase("redirecting");
+        router.replace("/admin");
+        return;
+      }
+
+      watch.disarm();
+      setDemoUserId(ownerId);
+      setPhase("demoReady");
+    };
+
+    const applyAuthenticated = async (session: Session, attempt: number) => {
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (!active || !watch.isCurrent(attempt)) return;
+      if (isConnectionError(phaseRef.current)) return;
+
+      if (userError) {
+        watch.disarm();
+        setGateError(CONNECTION_BOOT_MESSAGE);
+        setPhase("connectionError");
+        return;
+      }
+      if (!userData.user || userData.user.id !== session.user.id) {
+        watch.disarm();
         signedInUserId.current = null;
         setAccountEmail("");
         setGateError("Сессия не подтверждена. Войдите снова.");
@@ -55,12 +128,16 @@ export function TryGate() {
 
       signedInUserId.current = userData.user.id;
       setPhase("checkingBusiness");
-      void loadBusiness(userData.user.id);
+      watch.kick(attempt);
+      void loadBusiness(userData.user.id, attempt);
     };
 
-    const applySession = (session: Session | null) => {
-      if (!active) return;
+    const applySession = (session: Session | null, attempt: number) => {
+      if (!active || !watch.isCurrent(attempt)) return;
+      if (isConnectionError(phaseRef.current)) return;
+
       if (!session?.user?.id) {
+        watch.disarm();
         signedInUserId.current = null;
         setDemoUserId(null);
         setAccountEmail("");
@@ -68,61 +145,46 @@ export function TryGate() {
         setPhase("signedOut");
         return;
       }
-      void applyAuthenticated(session);
+      void applyAuthenticated(session, attempt);
     };
 
-    const loadBusiness = async (ownerId: string) => {
-      const current = ++businessRequest.current;
-      const { data, error } = await supabase
-        .from("businesses")
-        .select("id")
-        .eq("owner_id", ownerId)
-        .maybeSingle();
-
-      if (!active || current !== businessRequest.current) return;
-
-      const foundId = data && typeof data.id === "string" ? data.id : null;
-      if (error || (data && !foundId)) {
-        setGateError("Не удалось проверить заведение. Обновите страницу.");
-        setPhase("error");
-        return;
-      }
-
+    const runBoot = () => {
+      const attempt = watch.beginAttempt();
+      attemptRef.current = attempt;
+      signedInUserId.current = null;
       setGateError("");
-      if (foundId) {
-        setDemoUserId(null);
-        setPhase("redirecting");
-        router.replace("/admin");
-        return;
-      }
+      setPhase("checking");
 
-      setDemoUserId(ownerId);
-      setPhase("demoReady");
-    };
-
-    const boot = async () => {
-      const linked = await establishTrySession();
-      if (!active) return;
-      if (linked) {
+      void (async () => {
+        await establishTrySession();
+        if (!active || !watch.isCurrent(attempt)) return;
+        if (isConnectionError(phaseRef.current)) return;
         const { data } = await supabase.auth.getSession();
-        applySession(data.session);
-        return;
-      }
-      const { data } = await supabase.auth.getSession();
-      applySession(data.session);
+        if (!active || !watch.isCurrent(attempt)) return;
+        if (isConnectionError(phaseRef.current)) return;
+        applySession(data.session, attempt);
+      })();
     };
+    runBootRef.current = runBoot;
 
-    void boot();
+    runBoot();
 
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      applySession(session);
+      if (!active) return;
+      if (isConnectionError(phaseRef.current)) return;
+      applySession(session, attemptRef.current);
     });
 
     return () => {
       active = false;
+      watch.dispose();
       data.subscription.unsubscribe();
     };
   }, [router]);
+
+  const retryConnection = () => {
+    runBootRef.current();
+  };
 
   const signIn = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -202,6 +264,12 @@ export function TryGate() {
     setFormNotice("");
     setPending(false);
   };
+
+  if (phase === "connectionError") {
+    return (
+      <ConnectionRetryPanel message={gateError || CONNECTION_BOOT_MESSAGE} onRetry={retryConnection} />
+    );
+  }
 
   if (phase === "checking" || phase === "checkingBusiness" || phase === "redirecting") {
     return (
@@ -351,6 +419,9 @@ export function TryGate() {
           <p className="text-sm text-accent" role="alert">
             {gateError}
           </p>
+          <button type="button" className={`${authPrimaryButton} mt-6 max-w-xs`} onClick={retryConnection}>
+            Повторить
+          </button>
           <button
             type="button"
             onClick={() => void signOut()}
@@ -379,6 +450,10 @@ export function TryGate() {
       <div className="mt-6 h-40 animate-pulse rounded-3xl bg-card" />
     </div>
   );
+}
+
+function isConnectionError(phase: Phase) {
+  return phase === "connectionError";
 }
 
 function tryRedirectUrl() {

@@ -9,6 +9,10 @@ import { KassaInstallPrompt } from "@/components/kassa-install-prompt";
 import { KassaOrders } from "@/components/kassa-orders";
 import { KassaPushOptIn } from "@/components/kassa-push-optin";
 import { KassaPwaRegister } from "@/components/kassa-pwa-register";
+import {
+  CONNECTION_BOOT_MESSAGE,
+  createConnectionBootWatch,
+} from "@/lib/connection-boot";
 import { unsubscribeKassaPush } from "@/lib/kassa-push-client";
 import { ensureKassaSession } from "@/lib/kassa-session";
 import { getKassaSupabase } from "@/lib/kassa-supabase";
@@ -40,6 +44,26 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
   const [pending, setPending] = useState(false);
   const readyUserId = useRef<string | null>(null);
   const probeSeq = useRef(0);
+  const phaseRef = useRef<Phase>({ kind: "checking" });
+  const bootWatchRef = useRef<ReturnType<typeof createConnectionBootWatch> | null>(null);
+  const retryBusyRef = useRef(false);
+  const [retryPending, setRetryPending] = useState(false);
+
+  phaseRef.current = phase;
+
+  const finishPhase = useCallback((next: Phase) => {
+    bootWatchRef.current?.disarm();
+    setPhase(next);
+  }, []);
+
+  /** Apply probe result only if this probeSeq is still current (timeout/retry invalidate). */
+  const commitProbePhase = useCallback(
+    (seq: number, next: Phase) => {
+      if (seq !== probeSeq.current) return;
+      finishPhase(next);
+    },
+    [finishPhase],
+  );
 
   const probeCashierSession = useCallback(async (session: Session | null, opts?: { softNetwork?: boolean }) => {
     const seq = ++probeSeq.current;
@@ -47,9 +71,11 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
     let refreshedOnce = false;
 
     while (true) {
+      if (seq !== probeSeq.current) return;
+
       if (!current?.access_token) {
         readyUserId.current = null;
-        setPhase({ kind: "signedOut" });
+        commitProbePhase(seq, { kind: "signedOut" });
         return;
       }
 
@@ -61,10 +87,11 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
         if (seq !== probeSeq.current) return;
 
         const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+        if (seq !== probeSeq.current) return;
 
         if (response.status === 403 && payload?.status === "disabled") {
           readyUserId.current = null;
-          setPhase({
+          commitProbePhase(seq, {
             kind: "disabled",
             message:
               typeof payload.message === "string"
@@ -84,27 +111,27 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
             continue;
           }
           readyUserId.current = null;
-          setPhase({ kind: "signedOut" });
+          commitProbePhase(seq, { kind: "signedOut" });
           return;
         }
 
         if (response.status === 401) {
           readyUserId.current = null;
-          setPhase({ kind: "signedOut" });
+          commitProbePhase(seq, { kind: "signedOut" });
           return;
         }
 
         if (!response.ok || !payload || payload.ok !== true) {
           // Network / 5xx: keep tokens; show recoverable error (PWA offline-ish).
           if (opts?.softNetwork || response.status >= 500 || response.status === 0) {
-            setPhase({
+            commitProbePhase(seq, {
               kind: "error",
-              message: "Не удалось проверить сессию. Проверьте интернет и обновите страницу.",
+              message: CONNECTION_BOOT_MESSAGE,
             });
             return;
           }
           readyUserId.current = null;
-          setPhase({ kind: "signedOut" });
+          commitProbePhase(seq, { kind: "signedOut" });
           return;
         }
 
@@ -114,12 +141,12 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
           typeof payload.venueName !== "string"
         ) {
           readyUserId.current = null;
-          setPhase({ kind: "signedOut" });
+          commitProbePhase(seq, { kind: "signedOut" });
           return;
         }
 
         readyUserId.current = current.user.id;
-        setPhase({
+        commitProbePhase(seq, {
           kind: "ready",
           cashier: {
             login: payload.login,
@@ -131,18 +158,34 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
       } catch {
         if (seq !== probeSeq.current) return;
         // Do not signOut on transport errors — session stays in localStorage.
-        setPhase({
+        commitProbePhase(seq, {
           kind: "error",
-          message: "Не удалось проверить сессию. Проверьте интернет и обновите страницу.",
+          message: CONNECTION_BOOT_MESSAGE,
         });
         return;
       }
     }
-  }, []);
+  }, [commitProbePhase]);
 
   useEffect(() => {
     let active = true;
     let unsubscribe: (() => void) | undefined;
+
+    const watch = createConnectionBootWatch(() => {
+      if (!active) return;
+      if (phaseRef.current.kind !== "checking") return;
+      // Invalidate in-flight probe so a late signedOut/ready cannot overwrite this error.
+      // Keep tokens — timeout is not proof of signed-out; never signOut here.
+      probeSeq.current += 1;
+      setPhase({ kind: "error", message: CONNECTION_BOOT_MESSAGE });
+    });
+    bootWatchRef.current = watch;
+
+    const beginCheckingProbe = (session: Session | null) => {
+      setPhase({ kind: "checking" });
+      watch.beginAttempt();
+      void probeCashierSession(session, { softNetwork: true });
+    };
 
     const timer = window.setTimeout(() => {
       let supabase;
@@ -153,23 +196,32 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
         return;
       }
 
+      watch.beginAttempt();
+
       // Prefer auth state machine (INITIAL_SESSION) so we don't treat "not hydrated yet" as logged out.
       const { data } = supabase.auth.onAuthStateChange((event, session) => {
         if (!active) return;
 
         if (event === "SIGNED_OUT") {
           readyUserId.current = null;
-          setPhase({ kind: "signedOut" });
+          finishPhase({ kind: "signedOut" });
           return;
         }
 
-        if (
-          event === "INITIAL_SESSION" ||
-          event === "SIGNED_IN" ||
-          event === "TOKEN_REFRESHED" ||
-          event === "USER_UPDATED"
-        ) {
-          void probeCashierSession(session, { softNetwork: true });
+        if (event === "INITIAL_SESSION" || event === "SIGNED_IN") {
+          beginCheckingProbe(session);
+          return;
+        }
+
+        if (event === "TOKEN_REFRESHED" || event === "USER_UPDATED") {
+          // Soft re-probe while already in the app — do not flash the checking skeleton.
+          if (phaseRef.current.kind === "ready") {
+            void probeCashierSession(session, { softNetwork: true });
+            return;
+          }
+          if (phaseRef.current.kind === "checking") {
+            void probeCashierSession(session, { softNetwork: true });
+          }
         }
       });
       unsubscribe = () => data.subscription.unsubscribe();
@@ -178,16 +230,18 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
       void ensureKassaSession().then((session) => {
         if (!active) return;
         if (readyUserId.current) return;
-        void probeCashierSession(session, { softNetwork: true });
+        if (phaseRef.current.kind === "error" || phaseRef.current.kind === "ready") return;
+        beginCheckingProbe(session);
       });
     }, 0);
 
     return () => {
       active = false;
       window.clearTimeout(timer);
+      watch.dispose();
       unsubscribe?.();
     };
-  }, [probeCashierSession]);
+  }, [finishPhase, probeCashierSession]);
 
   const signIn = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -264,10 +318,21 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
   };
 
   const retrySession = () => {
+    if (retryBusyRef.current) return;
+    retryBusyRef.current = true;
+    setRetryPending(true);
     setPhase({ kind: "checking" });
-    void ensureKassaSession().then((session) => {
-      void probeCashierSession(session, { softNetwork: true });
-    });
+    bootWatchRef.current?.beginAttempt();
+    void ensureKassaSession()
+      .then((session) => {
+        // Stale ensureKassaSession from a previous retry must not win.
+        if (phaseRef.current.kind !== "checking") return;
+        return probeCashierSession(session, { softNetwork: true });
+      })
+      .finally(() => {
+        retryBusyRef.current = false;
+        setRetryPending(false);
+      });
   };
 
   if (phase.kind === "checking") {
@@ -291,9 +356,10 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
           <button
             type="button"
             className={`${authPrimaryButton} mt-6`}
+            disabled={retryPending}
             onClick={retrySession}
           >
-            Повторить
+            {retryPending ? "Повтор…" : "Повторить"}
           </button>
           <button
             type="button"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   buildPublicMenuData,
   PUBLIC_BUSINESS_COLUMNS,
@@ -12,6 +12,11 @@ import {
   unavailablePublicMenu,
 } from "@/lib/public-menu";
 import { isMissingKindColumn } from "@/lib/business-kind";
+import {
+  CONNECTION_BOOT_MESSAGE,
+  CONNECTION_BOOT_TIMEOUT_MS,
+  createConnectionBootWatch,
+} from "@/lib/connection-boot";
 import { isMissingThemeColumn } from "@/lib/menu-theme";
 import { getPublicSupabase } from "@/lib/supabase";
 
@@ -28,6 +33,14 @@ export function usePublicMenu(slug: string, initial?: PublicMenuData | null) {
   const [ready, setReady] = useState(Boolean(seeded));
   const [unavailable, setUnavailable] = useState(seeded?.unavailable ?? false);
   const [promptEnabled, setPromptEnabled] = useState(seeded?.promptEnabled ?? false);
+  const [loadError, setLoadError] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
+
+  const retry = useCallback(() => {
+    setLoadError(false);
+    setReady(false);
+    setRetryKey((key) => key + 1);
+  }, []);
 
   useEffect(() => {
     const fromServer = snapshotFromInitial(slug, initial);
@@ -38,24 +51,41 @@ export function usePublicMenu(slug: string, initial?: PublicMenuData | null) {
       setKind(fromServer.kind);
       setPromptEnabled(fromServer.promptEnabled);
       setUnavailable(fromServer.unavailable);
+      setLoadError(false);
       setReady(true);
       return;
     }
 
     let active = true;
+    const watch = createConnectionBootWatch(() => {
+      if (!active) return;
+      setLoadError(true);
+      setReady(true);
+    }, CONNECTION_BOOT_TIMEOUT_MS);
+    const attempt = watch.beginAttempt();
 
     const applySnapshot = (snapshot: PublicMenuData) => {
-      if (!active) return;
+      if (!active || !watch.isCurrent(attempt)) return;
+      watch.disarm();
       setMenu(snapshot.menu);
       setTheme(snapshot.theme);
       setKind(snapshot.kind);
       setPromptEnabled(snapshot.promptEnabled);
       setUnavailable(snapshot.unavailable);
+      setLoadError(false);
+      setReady(true);
+    };
+
+    const failConnection = () => {
+      if (!active || !watch.isCurrent(attempt)) return;
+      watch.disarm();
+      setLoadError(true);
       setReady(true);
     };
 
     const load = async () => {
       setReady(false);
+      setLoadError(false);
       setMenu(null);
       setTheme("default");
       setKind("food");
@@ -70,9 +100,13 @@ export function usePublicMenu(slug: string, initial?: PublicMenuData | null) {
       const supabase = getPublicSupabase();
       const loaded = await loadPublishedBusiness(supabase, slug);
 
-      if (!active) return;
+      if (!active || !watch.isCurrent(attempt)) return;
       const venue = loaded.venue;
-      if (loaded.error || !venue?.id) {
+      if (loaded.error) {
+        failConnection();
+        return;
+      }
+      if (!venue?.id) {
         applySnapshot(unavailablePublicMenu(slug));
         return;
       }
@@ -91,15 +125,15 @@ export function usePublicMenu(slug: string, initial?: PublicMenuData | null) {
           .order("sort_order", { ascending: true }),
       ]);
 
-      if (!active) return;
+      if (!active || !watch.isCurrent(attempt)) return;
       if (categoriesResult.error || productsResult.error) {
-        applySnapshot(unavailablePublicMenu(slug));
+        failConnection();
         return;
       }
 
       const paymentOptions = await fetchGuestPaymentOptions(slug);
 
-      if (!active) return;
+      if (!active || !watch.isCurrent(attempt)) return;
       applySnapshot(
         buildPublicMenuData(
           slug,
@@ -112,15 +146,26 @@ export function usePublicMenu(slug: string, initial?: PublicMenuData | null) {
     };
 
     void load().catch(() => {
-      applySnapshot(unavailablePublicMenu(slug));
+      failConnection();
     });
 
     return () => {
       active = false;
+      watch.dispose();
     };
-  }, [slug, initial]);
+  }, [slug, initial, retryKey]);
 
-  return { menu, theme, kind, ready, unavailable, promptEnabled };
+  return {
+    menu,
+    theme,
+    kind,
+    ready,
+    unavailable,
+    promptEnabled,
+    loadError,
+    loadErrorMessage: CONNECTION_BOOT_MESSAGE,
+    retry,
+  };
 }
 
 async function loadPublishedBusiness(supabase: ReturnType<typeof getPublicSupabase>, slug: string) {

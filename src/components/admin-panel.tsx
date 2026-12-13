@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Eye, EyeOff, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { DishPhoto } from "@/components/dish-photo";
 import {
@@ -226,12 +226,33 @@ function MenuEditor({
   const [guideOpen, setGuideOpen] = useState(false);
   const [categoryComposer, setCategoryComposer] = useState(false);
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
+  const dishEditorRef = useRef<HTMLElement | null>(null);
+  const scrollDishEditorIntoViewRef = useRef(false);
 
   const activeDraft = useMemo(() => {
     if (!menu) return null;
     if (draft) return draft;
     return emptyDraft(menu.categories[0]?.id ?? "");
   }, [draft, menu]);
+
+  useEffect(() => {
+    if (!draft?.id || !scrollDishEditorIntoViewRef.current) return;
+    scrollDishEditorIntoViewRef.current = false;
+    let cancelled = false;
+    let innerFrame = 0;
+    // Wait for paint so a freshly mounted editor has layout (esp. mobile).
+    const outerFrame = window.requestAnimationFrame(() => {
+      innerFrame = window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        dishEditorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(outerFrame);
+      window.cancelAnimationFrame(innerFrame);
+    };
+  }, [draft]);
 
   // Keep local settings in sync when the loaded menu identity changes (same as former effect).
   if (menu && menu !== settingsMenu) {
@@ -425,6 +446,7 @@ function MenuEditor({
     if (presentation === "owner") closeCategoryForms();
     setError("");
     setPendingPhoto(null);
+    scrollDishEditorIntoViewRef.current = true;
     setDraft({
       id: dish.id,
       name: dish.name,
@@ -813,7 +835,7 @@ function MenuEditor({
                   <li>
                     <span className="font-medium text-foreground">Маркетинг</span>
                     {" — "}
-                    готовые макеты табличек с QR-кодами для заказов и отзывов на Яндекс Картах и 2ГИС.
+                    готовые макеты с QR-кодами для заказов и отзывов на Яндекс Картах и 2ГИС.
                   </li>
                   <li>
                     <span className="font-medium text-foreground">Расширенные настройки</span>
@@ -904,7 +926,10 @@ function MenuEditor({
         ) : null}
 
         {draft ? (
-          <section className="panel-card mt-4">
+          <section
+            ref={dishEditorRef}
+            className="panel-card mt-4 scroll-mt-[max(1.5rem,calc(env(safe-area-inset-top,0px)+0.75rem))]"
+          >
             <h2 className="text-lg font-semibold">{draft.id ? copy.editDish : copy.newDish}</h2>
             <div className="mt-4 grid gap-4">
               <Field label="Название">
@@ -1330,14 +1355,10 @@ function MenuEditor({
         />
         <LazyOwnerMarketingSection
           venueName={menu.venue.name}
-          bannerSrc={bannerSrc}
-          hasBanner={Boolean(menu.venue.banner)}
-          theme={theme}
           slug={site?.slug ?? ""}
           published={Boolean(site?.published)}
           pwaName={pwaName}
           pwaIconPath={pwaIcon}
-          pwaStorage={pwaStorage}
         />
         <OwnerPaymentSettingsSection
           saved={paymentSettingsSaved ?? defaultOwnerPaymentSettings()}
@@ -1384,7 +1405,10 @@ function MenuEditor({
         <p className="text-xs font-medium tracking-[0.22em] text-accent uppercase">Заведение</p>
         <p className="font-display mt-2 text-4xl leading-none">{menu.venue.name}</p>
       </div>
-      <section className="panel-card mt-0">
+      <section
+        ref={dishEditorRef}
+        className="panel-card mt-0 scroll-mt-[max(1.5rem,calc(env(safe-area-inset-top,0px)+0.75rem))]"
+      >
         <p className="text-xs font-medium tracking-[0.22em] text-accent uppercase">Блюдо</p>
         <h1 className="font-display mt-3 text-4xl leading-none sm:text-5xl">
           {activeDraft.id ? "Редактирование" : "Новая позиция"}

@@ -342,58 +342,71 @@ export default function Home() {
           <section id="services" className="scroll-mt-20 border-t border-line">
             <div className="home-shell">
               <h2 className="home-h2">Дополнительные услуги</h2>
-              <article className="home-card home-section-gap">
-                <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
-                  <div className="max-w-2xl">
-                    <h3 className="home-h3">Настройка сайта под ключ — 1 490 ₽ (разовая оплата)</h3>
-                    <p className="home-body mt-3">
-                      Мы подготовим ваш сайт к приёму заказов: оформим страницу заведения, добавим информацию и
-                      фотографии, заполним меню и настроим внешний вид.
-                    </p>
-                    <ul className="mt-5 space-y-2.5 text-[15px] leading-6 text-foreground">
+              <div className="home-section-gap grid grid-cols-1 gap-4 sm:gap-5">
+                <article className="home-card flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between sm:gap-8">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="home-h3">Полное оформление под ключ</h3>
+                    <ul className="mt-4 space-y-2 text-[15px] leading-6 text-foreground">
                       <li className="flex gap-3">
                         <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                        <span>Оформление сайта в стиле заведения</span>
+                        <span>Полное оформление страницы заведения</span>
                       </li>
                       <li className="flex gap-3">
                         <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                        <span>
-                          Заполнение информации о заведении: название, описание, адрес, контакты и другие необходимые
-                          данные
-                        </span>
+                        <span>Добавление до 20 блюд</span>
                       </li>
                       <li className="flex gap-3">
                         <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                        <span>Добавление фотографий заведения</span>
-                      </li>
-                      <li className="flex gap-3">
-                        <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                        <span>Перенос до 20 блюд с фотографиями, названиями и ценами</span>
-                      </li>
-                      <li className="flex gap-3">
-                        <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                        <span>Настройка внешнего вида и подготовка сайта к приёму заказов</span>
+                        <span>Персонализированные QR-флаеры для маркетинга</span>
                       </li>
                     </ul>
-                    <p className="home-body mt-5 text-[14px]">
-                      1 490 ₽ — разовая оплата, отдельно от подписки. В стоимость входит перенос до 20 блюд. Если блюд
-                      больше 20 — стоимость рассчитывается индивидуально.
-                    </p>
                   </div>
-                  <div className="flex w-full shrink-0 flex-col items-start gap-4 sm:max-w-xs lg:items-end">
-                    <p className="lg:text-right">
+                  <div className="flex w-full shrink-0 flex-col items-stretch gap-3 sm:w-auto sm:items-end sm:text-right">
+                    <p>
                       <span className="home-price block text-[2rem] sm:text-[2.25rem]">1 490 ₽</span>
-                      <span className="home-body mt-2 block">разовая оплата</span>
+                      <span className="home-body mt-1.5 block min-h-[1.5rem]">разовая оплата</span>
                     </p>
                     <HomePurchaseButton
                       offerCode="site_setup_1490"
                       className="home-cta home-btn w-full sm:w-auto"
                     >
-                      Заказать настройку
+                      Заказать
                     </HomePurchaseButton>
                   </div>
-                </div>
-              </article>
+                </article>
+
+                <article className="home-card flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between sm:gap-8">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="home-h3">NFC-стикер для отзывов</h3>
+                    <p className="mt-4 text-[15px] leading-6 text-foreground">
+                      Просто приложите смартфон к стикеру — и оставьте отзыв на Яндекс Картах всего в два
+                      нажатия.
+                    </p>
+                    <ul className="mt-4 space-y-2 text-[15px] leading-6 text-foreground">
+                      <li className="flex gap-3">
+                        <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                        <span>Как это работает: приложите смартфон и оставьте отзыв</span>
+                      </li>
+                      <li className="flex gap-3">
+                        <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                        <span>Бесплатная доставка</span>
+                      </li>
+                    </ul>
+                  </div>
+                  <div className="flex w-full shrink-0 flex-col items-stretch gap-3 sm:w-auto sm:items-end sm:text-right">
+                    <p>
+                      <span className="home-price block text-[2rem] sm:text-[2.25rem]">690 ₽</span>
+                      <span className="home-body mt-1.5 block min-h-[1.5rem]">разовая оплата</span>
+                    </p>
+                    <HomePurchaseButton
+                      offerCode="nfc_sticker_690"
+                      className="home-cta home-btn w-full sm:w-auto"
+                    >
+                      Заказать
+                    </HomePurchaseButton>
+                  </div>
+                </article>
+              </div>
             </div>
           </section>
         </main>

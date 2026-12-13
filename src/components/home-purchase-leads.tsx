@@ -196,6 +196,11 @@ function HomePurchaseLeadModal({
                   Разовая оплата, отдельно от подписки. Перенос до 20 блюд; свыше 20 — индивидуальный расчёт.
                 </span>
               ) : null}
+              {offerCode === "nfc_sticker_690" ? (
+                <span className="mt-2 block text-[13px] leading-5 text-muted">
+                  Доставка бесплатная.
+                </span>
+              ) : null}
             </p>
 
             <label htmlFor={inputId} className="mt-5 block text-sm font-medium text-foreground">

@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  forwardRef,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -11,30 +10,27 @@ import {
 } from "react";
 import { ChevronDown } from "lucide-react";
 import { menuPhotoUrl } from "@/lib/photos";
-import { menuThemeClass, type MenuTheme } from "@/lib/menu-theme";
 import { type MarketingQrAssets } from "@/lib/marketing-qr";
 import { venueMarketingFileStem, venuePublicMenuUrl } from "@/lib/venue-public-url";
-import { OwnerYandexReviewCards } from "@/components/owner-yandex-review-cards";
+import { OwnerMarketingReviewFlyers } from "@/components/owner-marketing-review-flyers";
+import {
+  ORDER_AHEAD_FLYER_HEIGHT,
+  ORDER_AHEAD_FLYER_WIDTH,
+  ORDER_AHEAD_OFFER_MAX_LENGTH,
+  ORDER_AHEAD_OFFER_PLACEHOLDER,
+  OrderAheadFlyerCanvas,
+  formatOrderAheadDiscountLabel,
+  normalizeOrderAheadDiscountInput,
+} from "@/components/owner-marketing-order-ahead-flyer";
 
-const FLYER_WIDTH = 1080;
-const FLYER_HEIGHT = 1920;
-const APP_ICON_SIZE = 118;
-const APP_ICON_RADIUS = 27;
-const DEFAULT_HEADLINE = "Меню и заказ онлайн";
-const DEFAULT_CTA = "Заказывайте заранее — забирайте без ожидания";
-const QR_HINT = "Наведите камеру и откройте меню";
-const APP_HINT = "Установите приложение заведения и заказывайте удобнее";
+const DEFAULT_PWA_ICON = "/icons/icon-512.png";
 
 type OwnerMarketingProps = {
   venueName: string;
-  bannerSrc: string;
-  hasBanner: boolean;
-  theme: MenuTheme;
   slug: string;
   published: boolean;
   pwaName: string;
   pwaIconPath: string;
-  pwaStorage: "ready" | "missing";
   /** When true, section starts expanded (used after lazy mount on user click). */
   defaultOpen?: boolean;
 };
@@ -49,12 +45,6 @@ function downloadDataUrl(dataUrl: string, fileName: string) {
   document.body.appendChild(link);
   link.click();
   link.remove();
-}
-
-function downloadBlob(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob);
-  downloadDataUrl(url, fileName);
-  window.setTimeout(() => URL.revokeObjectURL(url), 2_000);
 }
 
 async function exportNodePng(node: HTMLElement, width: number, height: number) {
@@ -169,25 +159,18 @@ function PreviewFrame({
 
 export function OwnerMarketingSection({
   venueName,
-  bannerSrc,
-  hasBanner,
-  theme,
   slug,
   published,
   pwaName,
   pwaIconPath,
-  pwaStorage,
   defaultOpen = false,
 }: OwnerMarketingProps) {
   const [open, setOpen] = useState(defaultOpen);
-  const [headline, setHeadline] = useState(DEFAULT_HEADLINE);
-  const [cta, setCta] = useState(DEFAULT_CTA);
-  const [wantBanner, setWantBanner] = useState(true);
-  const [wantApp, setWantApp] = useState(true);
+  const [discountInput, setDiscountInput] = useState("");
   const [qrPayload, setQrPayload] = useState<MarketingQrAssets | null>(null);
-  const [busy, setBusy] = useState<"png" | "pdf" | "qr-png" | "qr-svg" | null>(null);
+  const [busy, setBusy] = useState<"ahead-png" | "ahead-pdf" | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const flyerRef = useRef<HTMLDivElement | null>(null);
+  const orderAheadRef = useRef<HTMLDivElement | null>(null);
 
   const menuUrl = useMemo(() => {
     if (typeof window === "undefined") return "";
@@ -200,15 +183,12 @@ export function OwnerMarketingSection({
     [slug, venueName],
   );
 
-  const appIconSrc = pwaIconPath ? menuPhotoUrl(pwaIconPath) : "";
-  const appTitle = (pwaName.trim() || venueName.trim() || "Приложение").slice(0, 40);
-  const canShowAppBlock = pwaStorage === "ready" && Boolean(appIconSrc);
-  const bannerEnabled = wantBanner && hasBanner && Boolean(bannerSrc);
-  const appEnabled = wantApp && canShowAppBlock;
+  const customAppIconSrc = pwaIconPath.trim() ? menuPhotoUrl(pwaIconPath) : "";
+  const appIconSrc = customAppIconSrc || DEFAULT_PWA_ICON;
+  const appTitle = (pwaName.trim() || venueName.trim() || "Приложение").slice(0, 48);
   const qrDataUrl = qrPayload?.url === menuUrl ? qrPayload.png : "";
-  const qrSvg = qrPayload?.url === menuUrl ? qrPayload.svg : "";
+  const discountLabel = formatOrderAheadDiscountLabel(discountInput);
 
-  // QR generation (and `qrcode`) only after the section is opened.
   useEffect(() => {
     if (!open || !menuUrl) return;
     let cancelled = false;
@@ -216,7 +196,7 @@ export function OwnerMarketingSection({
     void (async () => {
       try {
         const { generateMarketingQr } = await import("@/lib/marketing-qr-generate");
-        const assets = await generateMarketingQr(menuUrl);
+        const assets = await generateMarketingQr(menuUrl, { width: 1024, margin: 3 });
         if (cancelled) return;
         setQrPayload(assets);
       } catch {
@@ -231,73 +211,51 @@ export function OwnerMarketingSection({
     };
   }, [open, menuUrl]);
 
-  const exportFlyerPng = async () => {
-    if (!flyerRef.current || !menuUrl || !qrDataUrl) {
+  const exportOrderAheadPng = async () => {
+    if (!orderAheadRef.current || !menuUrl || !qrDataUrl) {
       setNotice({ tone: "error", text: "Сначала опубликуйте страницу заведения." });
       return;
     }
-    setBusy("png");
+    setBusy("ahead-png");
     setNotice(null);
     try {
-      const dataUrl = await exportNodePng(flyerRef.current, FLYER_WIDTH, FLYER_HEIGHT);
-      downloadDataUrl(dataUrl, `${fileStem}.png`);
-      setNotice({ tone: "success", text: "PNG макета скачан." });
+      const dataUrl = await exportNodePng(
+        orderAheadRef.current,
+        ORDER_AHEAD_FLYER_WIDTH,
+        ORDER_AHEAD_FLYER_HEIGHT,
+      );
+      downloadDataUrl(dataUrl, `${fileStem}-order-ahead.png`);
+      setNotice({ tone: "success", text: "PNG флаера «Заказывайте заранее!» скачан." });
     } catch {
       setNotice({
         tone: "error",
-        text: "Не удалось сохранить PNG. Проверьте баннер и иконку, затем попробуйте снова.",
+        text: "Не удалось сохранить PNG флаера. Проверьте иконку и попробуйте снова.",
       });
     } finally {
       setBusy(null);
     }
   };
 
-  const exportFlyerPdf = async () => {
-    if (!flyerRef.current || !menuUrl || !qrDataUrl) {
+  const exportOrderAheadPdf = async () => {
+    if (!orderAheadRef.current || !menuUrl || !qrDataUrl) {
       setNotice({ tone: "error", text: "Сначала опубликуйте страницу заведения." });
       return;
     }
-    setBusy("pdf");
+    setBusy("ahead-pdf");
     setNotice(null);
     try {
-      await exportNodePdf(flyerRef.current, FLYER_WIDTH, FLYER_HEIGHT, `${fileStem}.pdf`);
-      setNotice({ tone: "success", text: "PDF для печати скачан." });
+      await exportNodePdf(
+        orderAheadRef.current,
+        ORDER_AHEAD_FLYER_WIDTH,
+        ORDER_AHEAD_FLYER_HEIGHT,
+        `${fileStem}-order-ahead.pdf`,
+      );
+      setNotice({ tone: "success", text: "PDF флаера «Заказывайте заранее!» скачан." });
     } catch {
       setNotice({
         tone: "error",
-        text: "Не удалось сохранить PDF. Проверьте баннер и иконку, затем попробуйте снова.",
+        text: "Не удалось сохранить PDF флаера. Проверьте иконку и попробуйте снова.",
       });
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const exportQrPng = async () => {
-    if (!qrDataUrl) {
-      setNotice({ tone: "error", text: "QR-код пока недоступен." });
-      return;
-    }
-    setBusy("qr-png");
-    setNotice(null);
-    try {
-      downloadDataUrl(qrDataUrl, `${fileStem}-qr.png`);
-      setNotice({ tone: "success", text: "QR-код PNG скачан." });
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const exportQrSvg = async () => {
-    if (!qrSvg) {
-      setNotice({ tone: "error", text: "QR-код пока недоступен." });
-      return;
-    }
-    setBusy("qr-svg");
-    setNotice(null);
-    try {
-      const blob = new Blob([qrSvg], { type: "image/svg+xml;charset=utf-8" });
-      downloadBlob(blob, `${fileStem}-qr.svg`);
-      setNotice({ tone: "success", text: "QR-код SVG скачан." });
     } finally {
       setBusy(null);
     }
@@ -318,10 +276,11 @@ export function OwnerMarketingSection({
         <div className="panel-collapse-body min-w-0">
           <div className="grid min-w-0 gap-5">
             <div className="min-w-0">
-              <p className="panel-eyebrow text-accent">Материалы для приложения</p>
+              <p className="panel-eyebrow text-accent">Флаер «Заказывайте заранее!»</p>
               <p className="mt-2 text-sm leading-6 text-muted">
-                Рекламный макет с QR-кодом на публичную страницу заведения. Настройки хранятся только
-                в этом сеансе и не сохраняются в базу.
+                Название и иконка подставляются из «Моё приложение» и названия заведения. QR ведёт на ваше меню.
+                Текст предложения можно оставить пустым — блок на флаере скрывается. Настройки хранятся только в
+                этом сеансе.
               </p>
             </div>
 
@@ -338,75 +297,33 @@ export function OwnerMarketingSection({
               </p>
             )}
 
-            <div className="grid min-w-0 gap-4">
-              <label className="grid min-w-0 gap-2 text-sm">
-                <span className="text-muted">Рекламный заголовок</span>
-                <input
-                  value={headline}
-                  maxLength={80}
-                  onChange={(event) => setHeadline(event.target.value.slice(0, 80))}
-                  className="panel-field"
-                />
-              </label>
-              <label className="grid min-w-0 gap-2 text-sm">
-                <span className="text-muted">Призыв к действию</span>
-                <textarea
-                  value={cta}
-                  maxLength={140}
-                  onChange={(event) => setCta(event.target.value.slice(0, 140))}
-                  className="panel-textarea"
-                />
-              </label>
-              <label
-                className={`flex min-w-0 items-start gap-3 text-sm leading-5 ${hasBanner ? "" : "opacity-60"}`}
-              >
-                <input
-                  type="checkbox"
-                  checked={bannerEnabled}
-                  disabled={!hasBanner}
-                  onChange={(event) => setWantBanner(event.target.checked)}
-                  className="mt-0.5 size-4 shrink-0 accent-[#3dbe7a]"
-                />
-                <span className="min-w-0">
-                  Показывать баннер
-                  {!hasBanner ? (
-                    <span className="text-muted"> (сначала загрузите баннер)</span>
-                  ) : null}
-                </span>
-              </label>
-              {canShowAppBlock ? (
-                <label className="flex min-w-0 items-start gap-3 text-sm leading-5">
-                  <input
-                    type="checkbox"
-                    checked={appEnabled}
-                    onChange={(event) => setWantApp(event.target.checked)}
-                    className="mt-0.5 size-4 shrink-0 accent-[#3dbe7a]"
-                  />
-                  <span className="min-w-0">Блок «Установите приложение»</span>
-                </label>
-              ) : (
-                <p className="text-sm leading-6 text-muted">
-                  Блок приложения скрыт: загрузите иконку в разделе «Моё приложение», чтобы гости могли
-                  установить PWA с публичной страницы.
-                </p>
-              )}
-            </div>
+            <label className="grid min-w-0 gap-2 text-sm">
+              <span className="text-muted">Текст скидочного предложения</span>
+              <textarea
+                value={discountInput}
+                placeholder={ORDER_AHEAD_OFFER_PLACEHOLDER}
+                maxLength={ORDER_AHEAD_OFFER_MAX_LENGTH}
+                rows={3}
+                onChange={(event) => setDiscountInput(normalizeOrderAheadDiscountInput(event.target.value))}
+                className="panel-field min-h-[5.5rem] resize-y"
+                aria-describedby="order-ahead-discount-hint"
+              />
+              <span id="order-ahead-discount-hint" className="text-[13px] leading-5 text-muted">
+                Свободная формулировка. Пустое поле — без блока предложения на флаере.
+                {discountInput.length > 0 ? ` ${discountInput.length} / ${ORDER_AHEAD_OFFER_MAX_LENGTH}` : ""}
+              </span>
+            </label>
 
             <div className="min-w-0">
               <p className="panel-eyebrow text-accent">Предпросмотр</p>
               <div className="mt-3 max-w-full overflow-hidden rounded-2xl border border-line bg-background p-3">
-                <PreviewFrame width={FLYER_WIDTH} height={FLYER_HEIGHT}>
-                  <FlyerCanvas
-                    ref={flyerRef}
-                    theme={theme}
-                    venueName={venueName}
-                    headline={headline.trim() || DEFAULT_HEADLINE}
-                    cta={cta.trim() || DEFAULT_CTA}
-                    bannerSrc={bannerEnabled ? bannerSrc : ""}
-                    qrDataUrl={qrDataUrl}
-                    showApp={appEnabled}
-                    appIconSrc={appIconSrc}
+                <PreviewFrame width={ORDER_AHEAD_FLYER_WIDTH} height={ORDER_AHEAD_FLYER_HEIGHT}>
+                  <OrderAheadFlyerCanvas
+                    ref={orderAheadRef}
                     appTitle={appTitle}
+                    appIconSrc={appIconSrc}
+                    qrDataUrl={qrDataUrl}
+                    discountLabel={discountLabel}
                   />
                 </PreviewFrame>
               </div>
@@ -416,34 +333,18 @@ export function OwnerMarketingSection({
               <button
                 type="button"
                 disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
-                onClick={() => void exportFlyerPng()}
+                onClick={() => void exportOrderAheadPng()}
                 className="panel-btn panel-btn-primary w-full sm:w-auto"
               >
-                {busy === "png" ? "Готовим PNG…" : "Скачать макет PNG"}
+                {busy === "ahead-png" ? "Готовим PNG…" : "Скачать флаер PNG"}
               </button>
               <button
                 type="button"
                 disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
-                onClick={() => void exportFlyerPdf()}
+                onClick={() => void exportOrderAheadPdf()}
                 className="panel-btn panel-btn-ghost w-full sm:w-auto"
               >
-                {busy === "pdf" ? "Готовим PDF…" : "Скачать макет PDF"}
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(busy) || !qrDataUrl}
-                onClick={() => void exportQrPng()}
-                className="panel-btn panel-btn-ghost w-full sm:w-auto"
-              >
-                {busy === "qr-png" ? "…" : "QR PNG"}
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(busy) || !qrSvg}
-                onClick={() => void exportQrSvg()}
-                className="panel-btn panel-btn-ghost w-full sm:w-auto"
-              >
-                {busy === "qr-svg" ? "…" : "QR SVG"}
+                {busy === "ahead-pdf" ? "Готовим PDF…" : "Скачать флаер PDF"}
               </button>
             </div>
 
@@ -457,191 +358,9 @@ export function OwnerMarketingSection({
             ) : null}
           </div>
 
-          <OwnerYandexReviewCards venueName={venueName} slug={slug} />
+          <OwnerMarketingReviewFlyers venueName={venueName} slug={slug} />
         </div>
       ) : null}
     </section>
   );
 }
-
-const FlyerCanvas = forwardRef<
-  HTMLDivElement,
-  {
-    theme: MenuTheme;
-    venueName: string;
-    headline: string;
-    cta: string;
-    bannerSrc: string;
-    qrDataUrl: string;
-    showApp: boolean;
-    appIconSrc: string;
-    appTitle: string;
-  }
->(function FlyerCanvas(
-  { theme, venueName, headline, cta, bannerSrc, qrDataUrl, showApp, appIconSrc, appTitle },
-  ref,
-) {
-  return (
-    <div
-      ref={ref}
-      className={`guest ${menuThemeClass(theme)} box-border flex flex-col overflow-hidden`}
-      style={{
-        width: FLYER_WIDTH,
-        height: FLYER_HEIGHT,
-        background: "var(--background)",
-        color: "var(--foreground)",
-      }}
-    >
-      {bannerSrc ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={bannerSrc}
-          alt=""
-          crossOrigin="anonymous"
-          style={{
-            width: "100%",
-            height: 420,
-            objectFit: "cover",
-            background: "var(--menu-banner)",
-            display: "block",
-          }}
-        />
-      ) : (
-        <div
-          style={{
-            width: "100%",
-            height: 160,
-            background: "var(--menu-banner)",
-            borderBottom: "1px solid var(--menu-banner-line)",
-          }}
-        />
-      )}
-
-      <div
-        style={{
-          flex: 1,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          padding: "64px 72px 72px",
-          boxSizing: "border-box",
-          textAlign: "center",
-        }}
-      >
-        <p
-          style={{
-            margin: 0,
-            fontSize: 28,
-            letterSpacing: "0.18em",
-            textTransform: "uppercase",
-            color: "var(--accent)",
-            fontWeight: 600,
-          }}
-        >
-          NFCMENU
-        </p>
-        <h1
-          style={{
-            margin: "28px 0 0",
-            fontSize: 64,
-            lineHeight: 1.1,
-            fontWeight: 800,
-            maxWidth: 900,
-          }}
-        >
-          {venueName.trim() || "Заведение"}
-        </h1>
-        <p
-          style={{
-            margin: "28px 0 0",
-            fontSize: 40,
-            lineHeight: 1.25,
-            fontWeight: 600,
-            maxWidth: 860,
-          }}
-        >
-          {headline}
-        </p>
-
-        <div
-          style={{
-            marginTop: 56,
-            width: 440,
-            height: 440,
-            borderRadius: 36,
-            background: "#ffffff",
-            display: "grid",
-            placeItems: "center",
-            padding: 24,
-            boxSizing: "border-box",
-            boxShadow: "0 24px 60px rgba(0,0,0,0.25)",
-          }}
-        >
-          {qrDataUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={qrDataUrl} alt="QR-код меню" width={392} height={392} style={{ display: "block" }} />
-          ) : (
-            <span style={{ color: "#888", fontSize: 24 }}>QR</span>
-          )}
-        </div>
-
-        <p style={{ margin: "28px 0 0", fontSize: 28, color: "var(--muted)" }}>{QR_HINT}</p>
-        <p
-          style={{
-            margin: "36px 0 0",
-            fontSize: 34,
-            lineHeight: 1.35,
-            fontWeight: 600,
-            maxWidth: 860,
-          }}
-        >
-          {cta}
-        </p>
-
-        {showApp && appIconSrc ? (
-          <div
-            style={{
-              marginTop: "auto",
-              display: "flex",
-              alignItems: "center",
-              gap: 24,
-              padding: "28px 32px",
-              borderRadius: 28,
-              background: "var(--card)",
-              border: "1px solid var(--line)",
-              width: "100%",
-              maxWidth: 860,
-              boxSizing: "border-box",
-              textAlign: "left",
-            }}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={appIconSrc}
-              alt=""
-              crossOrigin="anonymous"
-              width={APP_ICON_SIZE}
-              height={APP_ICON_SIZE}
-              style={{
-                width: APP_ICON_SIZE,
-                height: APP_ICON_SIZE,
-                borderRadius: APP_ICON_RADIUS,
-                objectFit: "cover",
-                background: "var(--menu-photo)",
-                flexShrink: 0,
-              }}
-            />
-            <div style={{ minWidth: 0 }}>
-              <p style={{ margin: 0, fontSize: 26, fontWeight: 700 }}>{appTitle}</p>
-              <p style={{ margin: "10px 0 0", fontSize: 24, lineHeight: 1.35, color: "var(--muted)" }}>
-                {APP_HINT}
-              </p>
-            </div>
-          </div>
-        ) : (
-          <div style={{ marginTop: "auto", height: 1 }} />
-        )}
-      </div>
-    </div>
-  );
-});

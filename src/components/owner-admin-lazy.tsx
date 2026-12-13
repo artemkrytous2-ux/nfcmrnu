@@ -3,7 +3,6 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { ChevronDown, Mail } from "lucide-react";
-import type { MenuTheme } from "@/lib/menu-theme";
 import { getSupabase } from "@/lib/supabase";
 
 const MESSAGES_COLLAPSE_KEY = "nfcmenu.owner.messages.collapsed";
@@ -46,14 +45,10 @@ const OwnerNotifications = dynamic(
 
 type MarketingProps = {
   venueName: string;
-  bannerSrc: string;
-  hasBanner: boolean;
-  theme: MenuTheme;
   slug: string;
   published: boolean;
   pwaName: string;
   pwaIconPath: string;
-  pwaStorage: "ready" | "missing";
 };
 
 function wasSectionExpanded(key: string) {

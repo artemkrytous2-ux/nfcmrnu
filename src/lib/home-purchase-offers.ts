@@ -7,6 +7,7 @@ export const HOME_PURCHASE_OFFER_CODES = [
   "month_990",
   "months6_4490",
   "site_setup_1490",
+  "nfc_sticker_690",
 ] as const;
 
 export type HomePurchaseOfferCode = (typeof HOME_PURCHASE_OFFER_CODES)[number];
@@ -35,9 +36,15 @@ export const HOME_PURCHASE_OFFERS: Record<HomePurchaseOfferCode, HomePurchaseOff
   },
   site_setup_1490: {
     code: "site_setup_1490",
-    title: "Настройка сайта под ключ",
+    title: "Полное оформление под ключ",
     amountRub: 1490,
-    sourceLabel: "Дополнительные услуги · Настройка сайта под ключ · Заказать настройку",
+    sourceLabel: "Дополнительные услуги · Полное оформление под ключ · Заказать",
+  },
+  nfc_sticker_690: {
+    code: "nfc_sticker_690",
+    title: "NFC-стикер для отзывов",
+    amountRub: 690,
+    sourceLabel: "Дополнительные услуги · NFC-стикер для отзывов · Заказать",
   },
 };
 
@@ -64,7 +71,10 @@ export function homePurchaseTelegramMessage(offer: HomePurchaseOffer): string {
   if (offer.code === "months6_4490") {
     return `Здравствуйте! Хочу подключить NFCMENU на 6 месяцев за ${price}. Подскажите, как оформить подключение?`;
   }
-  return `Здравствуйте! Хочу заказать настройку сайта под ключ за ${price} (разовая оплата, отдельно от подписки, перенос до 20 блюд). Подскажите, как оформить заказ?`;
+  if (offer.code === "nfc_sticker_690") {
+    return `Здравствуйте! Хочу заказать NFC-стикер для отзывов на Яндекс Картах за ${price} (доставка бесплатная). Подскажите, как оформить заказ?`;
+  }
+  return `Здравствуйте! Хочу заказать полное оформление под ключ за ${price} (разовая оплата). Подскажите, как оформить заказ?`;
 }
 
 /** Opens personal Telegram with a prepared (not auto-sent) message. */

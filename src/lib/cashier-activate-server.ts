@@ -142,7 +142,9 @@ export async function peekCashierInvite(
       httpStatus: 404,
     };
   }
-  if (business.is_blocked === true || business.is_archived === true) {
+  const { syncBusinessCoverageState } = await import("@/lib/business-coverage");
+  const coverage = await syncBusinessCoverageState(admin, data.business_id);
+  if (business.is_blocked === true || coverage.isArchived || business.is_archived === true) {
     return {
       ok: false,
       status: "unavailable",

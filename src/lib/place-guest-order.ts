@@ -23,6 +23,7 @@ import {
 import { createServiceRoleClient } from "@/lib/supabase-service-role";
 import { PUBLIC_MENU_SLUG_PATTERN } from "@/lib/public-menu";
 import { computeCancelAvailableUntil } from "@/lib/guest-cancel-window";
+import { shouldBlockPaidAccess, syncBusinessCoverageState } from "@/lib/business-coverage";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IDEMPOTENCY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -144,6 +145,18 @@ export async function placeGuestOrder(input: PlaceGuestOrderInput): Promise<Plac
           : "Заведение сейчас не принимает онлайн-заказы",
     };
   }
+
+  // Soft: expire + archive sync. Legacy без подписок не архивируются.
+  // Enforced (grant/история подписок) без покрытия → archive → заказы недоступны.
+  const coverage = await syncBusinessCoverageState(admin, venue.id);
+  if (shouldBlockPaidAccess(coverage) || coverage.isArchived) {
+    return {
+      ok: false,
+      status: 400,
+      message: "Заведение сейчас не принимает онлайн-заказы",
+    };
+  }
+
   if (venue.order_enabled === false) {
     return { ok: false, status: 400, message: "Заведение временно не принимает заказы" };
   }

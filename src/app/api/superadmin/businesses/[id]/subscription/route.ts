@@ -1,11 +1,10 @@
 import { isActivationPlanCode } from "@/lib/activation-plans";
+import { syncBusinessCoverageState } from "@/lib/business-coverage";
 import {
   applySubscriptionChange,
   daysRemaining,
-  isSubscriptionPeriodActive,
   loadBusinessSubscriptionSummary,
   subscriptionStatusLabel,
-  syncBusinessArchivedFlag,
   type SubscriptionChangeAction,
 } from "@/lib/subscription-lifecycle";
 import { createServiceRoleClient } from "@/lib/supabase-service-role";
@@ -52,7 +51,7 @@ export async function GET(request: Request, context: Context) {
     subscription: summary
       ? {
           ...summary,
-          statusLabel: subscriptionStatusLabel(summary.status, summary.endsAt),
+          statusLabel: subscriptionStatusLabel(summary.status, summary.endsAt, summary.planCode),
         }
       : null,
     events: Array.isArray(events)
@@ -162,14 +161,7 @@ export async function POST(request: Request, context: Context) {
     );
   }
 
-  await syncBusinessArchivedFlag(
-    admin,
-    id,
-    isSubscriptionPeriodActive({
-      status: result.status,
-      daysRemaining: result.daysRemaining,
-    }),
-  );
+  await syncBusinessCoverageState(admin, id);
 
   return Response.json({
     ok: true,
@@ -181,7 +173,7 @@ export async function POST(request: Request, context: Context) {
       endsAt: result.endsAt,
       status: result.status,
       daysRemaining: result.daysRemaining,
-      statusLabel: subscriptionStatusLabel(result.status, result.endsAt),
+      statusLabel: subscriptionStatusLabel(result.status, result.endsAt, result.planCode),
       source: "manual",
     },
     eventId: result.eventId,

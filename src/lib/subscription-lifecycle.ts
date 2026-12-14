@@ -6,7 +6,23 @@ import {
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type SubscriptionPaymentSource = "manual" | "robokassa";
+/** Источник пробного периода — отдельно от paid (manual/robokassa). */
+export type SubscriptionTrialSource = "trial";
 export type SubscriptionChangeAction = "assign" | "extend" | "set_ends_at";
+
+export const TRIAL_PLAN_CODE = "trial_14" as const;
+export type TrialPlanCode = typeof TRIAL_PLAN_CODE;
+export type SubscriptionPlanCode = ActivationPlanCode | TrialPlanCode;
+
+export const TRIAL_DURATION_DAYS = 14;
+
+export function isTrialPlanCode(value: unknown): value is TrialPlanCode {
+  return value === TRIAL_PLAN_CODE;
+}
+
+export function isSubscriptionPlanCode(value: unknown): value is SubscriptionPlanCode {
+  return isActivationPlanCode(value) || isTrialPlanCode(value);
+}
 
 export type ApplySubscriptionChangeInput = {
   admin: SupabaseClient;
@@ -114,6 +130,9 @@ export async function applySubscriptionChange(
   }
 
   try {
+    // Сначала закрываем просроченные active (в т.ч. trial) — иначе one_active блокирует assign.
+    await expireStaleSubscriptionRows(input.admin, input.businessId);
+
     if (input.action === "assign") return await runAssign(input, activationRequestId, paymentExternalId);
     if (input.action === "extend") return await runExtend(input, activationRequestId, paymentExternalId);
     return await runSetEndsAt(input, activationRequestId, paymentExternalId);
@@ -137,6 +156,12 @@ async function runAssign(
     return { ok: false, status: "invalid", message: "Укажите тариф 1 или 6 месяцев" };
   }
   const plan = ACTIVATION_PLANS[input.planCode];
+
+  // Trial → paid: закрываем trial-строку (plan_code не меняем), затем назначаем paid.
+  const closedTrial = await closeActiveTrialForPaidAssign(input.admin, input.businessId);
+  if (!closedTrial.ok) {
+    return { ok: false, status: "error", message: closedTrial.message };
+  }
 
   const active = await loadActiveSubscription(input.admin, input.businessId);
   if (active) {
@@ -217,6 +242,14 @@ async function runExtend(
       ok: false,
       status: "conflict",
       message: "Нет активной подписки для продления. Сначала назначьте подписку.",
+    };
+  }
+  if (isTrialPlanCode(active.plan_code)) {
+    return {
+      ok: false,
+      status: "conflict",
+      message:
+        "Пробный период нельзя продлевать как платный тариф. Назначьте платную подписку (assign).",
     };
   }
 
@@ -480,7 +513,71 @@ async function loadActiveSubscription(admin: SupabaseClient, businessId: string)
     .eq("status", "active")
     .maybeSingle();
   if (error) throw new Error("Не удалось проверить активную подписку");
-  return (data as SubscriptionRow | null) ?? null;
+  const row = (data as SubscriptionRow | null) ?? null;
+  if (!row) return null;
+  // Защита, если expire ещё не отработал: time-ended не считаем активной.
+  if (daysRemaining(row.ends_at) <= 0) return null;
+  return row;
+}
+
+async function expireStaleSubscriptionRows(admin: SupabaseClient, businessId: string) {
+  const { error } = await admin.rpc("expire_business_subscriptions", {
+    p_business_id: businessId,
+  });
+  if (!error) return;
+  const nowIso = new Date().toISOString();
+  await admin
+    .from("business_subscriptions")
+    .update({ status: "expired" })
+    .eq("business_id", businessId)
+    .eq("status", "active")
+    .lte("ends_at", nowIso);
+}
+
+/**
+ * Закрывает действующий/ещё не expired trial перед assign paid.
+ * plan_code trial_14 не меняется — признак trial сохраняется в строке + business_trial_grants.
+ */
+async function closeActiveTrialForPaidAssign(
+  admin: SupabaseClient,
+  businessId: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const { data, error } = await admin
+    .from("business_subscriptions")
+    .select(subscriptionSelect)
+    .eq("business_id", businessId)
+    .eq("plan_code", TRIAL_PLAN_CODE)
+    .eq("status", "active")
+    .maybeSingle();
+  if (error) return { ok: false, message: "Не удалось проверить пробный период" };
+  if (!data) return { ok: true };
+
+  const row = data as SubscriptionRow;
+  const { error: updateError } = await admin
+    .from("business_subscriptions")
+    .update({
+      status: "expired",
+      // Если trial ещё шёл — фиксируем фактический конец сейчас, без смены plan_code.
+      ends_at: daysRemaining(row.ends_at) > 0 ? new Date().toISOString() : row.ends_at,
+    })
+    .eq("id", row.id)
+    .eq("status", "active")
+    .eq("plan_code", TRIAL_PLAN_CODE);
+
+  if (updateError) {
+    // ends_at > starts_at constraint: если starts_at ≈ now, подождём минимальный зазор.
+    const endsAt = new Date(Math.max(Date.now(), new Date(row.starts_at).getTime() + 1000)).toISOString();
+    const retry = await admin
+      .from("business_subscriptions")
+      .update({ status: "expired", ends_at: endsAt })
+      .eq("id", row.id)
+      .eq("status", "active")
+      .eq("plan_code", TRIAL_PLAN_CODE);
+    if (retry.error) {
+      return { ok: false, message: "Не удалось завершить пробный период перед оплатой" };
+    }
+  }
+  return { ok: true };
 }
 
 async function insertEvent(
@@ -601,9 +698,14 @@ export function daysRemaining(endsAt: string | Date) {
   return Math.ceil(ms / (24 * 60 * 60 * 1000));
 }
 
-export function subscriptionStatusLabel(status: string, endsAt: string) {
+export function subscriptionStatusLabel(
+  status: string,
+  endsAt: string,
+  planCode?: string | null,
+) {
   if (status === "cancelled") return "Отменена";
   if (status === "expired" || daysRemaining(endsAt) <= 0) return "Истекла";
+  if (isTrialPlanCode(planCode)) return "Пробный период";
   return "Активна";
 }
 
@@ -684,7 +786,7 @@ export async function loadBusinessSubscriptionSummary(admin: SupabaseClient, bus
     const row = active as SubscriptionRow;
     return {
       subscriptionId: row.id,
-      planCode: isActivationPlanCode(row.plan_code) ? row.plan_code : null,
+      planCode: isSubscriptionPlanCode(row.plan_code) ? row.plan_code : null,
       startsAt: row.starts_at,
       endsAt: row.ends_at,
       status: daysRemaining(row.ends_at) > 0 ? ("active" as const) : ("expired" as const),
@@ -704,11 +806,125 @@ export async function loadBusinessSubscriptionSummary(admin: SupabaseClient, bus
   const row = latest as SubscriptionRow;
   return {
     subscriptionId: row.id,
-    planCode: isActivationPlanCode(row.plan_code) ? row.plan_code : null,
+    planCode: isSubscriptionPlanCode(row.plan_code) ? row.plan_code : null,
     startsAt: row.starts_at,
     endsAt: row.ends_at,
     status: normalizeStatus(row.status === "active" && daysRemaining(row.ends_at) <= 0 ? "expired" : row.status),
     daysRemaining: daysRemaining(row.ends_at),
     source: row.source,
   };
+}
+
+export type StartBusinessTrialResult =
+  | {
+      ok: true;
+      alreadyApplied: boolean;
+      subscriptionId: string;
+      eventId: string;
+      businessId: string;
+      planCode: TrialPlanCode;
+      startsAt: string;
+      endsAt: string;
+      status: "active";
+      daysRemaining: number;
+      source: SubscriptionTrialSource;
+    }
+  | {
+      ok: false;
+      status: "already_used" | "blocked" | "active_paid" | "missing" | "invalid" | "conflict" | "error";
+      message: string;
+      endsAt?: string;
+      subscriptionId?: string;
+    };
+
+/**
+ * Атомарный старт trial_14 через RPC start_business_trial (service_role).
+ * Один раз на business_id; гонки закрывает UNIQUE в БД.
+ */
+export async function startBusinessTrial(input: {
+  admin: SupabaseClient;
+  businessId: string;
+  actorUserId?: string | null;
+}): Promise<StartBusinessTrialResult> {
+  if (!uuidPattern.test(input.businessId)) {
+    return { ok: false, status: "invalid", message: "Некорректное заведение" };
+  }
+
+  const { data, error } = await input.admin.rpc("start_business_trial", {
+    p_business_id: input.businessId,
+    p_actor_user_id: input.actorUserId ?? null,
+  });
+
+  if (error) {
+    const text = (error.message ?? "").toLowerCase();
+    if (text.includes("start_business_trial") || text.includes("schema cache") || text.includes("does not exist")) {
+      return {
+        ok: false,
+        status: "error",
+        message:
+          "Пробный период ещё не подключен. Примените supabase/safe-migrations/81-trial-14-final.sql",
+      };
+    }
+    return { ok: false, status: "error", message: "Не удалось активировать пробный период" };
+  }
+
+  const row = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+  if (!row) {
+    return { ok: false, status: "error", message: "Не удалось активировать пробный период" };
+  }
+
+  if (row.ok === true) {
+    const endsAt = typeof row.ends_at === "string" ? row.ends_at : "";
+    const startsAt = typeof row.starts_at === "string" ? row.starts_at : "";
+    const subscriptionId = typeof row.subscription_id === "string" ? row.subscription_id : "";
+    if (!endsAt || !startsAt || !subscriptionId) {
+      return { ok: false, status: "error", message: "Не удалось активировать пробный период" };
+    }
+    return {
+      ok: true,
+      alreadyApplied: row.already_applied === true,
+      subscriptionId,
+      eventId: typeof row.event_id === "string" ? row.event_id : "",
+      businessId: input.businessId,
+      planCode: TRIAL_PLAN_CODE,
+      startsAt,
+      endsAt,
+      status: "active",
+      daysRemaining: daysRemaining(endsAt),
+      source: "trial",
+    };
+  }
+
+  const status = typeof row.status === "string" ? row.status : "error";
+  const message =
+    typeof row.message === "string" && row.message.trim()
+      ? row.message.trim()
+      : "Не удалось активировать пробный период";
+
+  if (status === "already_used") {
+    return {
+      ok: false,
+      status: "already_used",
+      message,
+      endsAt: typeof row.ends_at === "string" ? row.ends_at : undefined,
+      subscriptionId: typeof row.subscription_id === "string" ? row.subscription_id : undefined,
+    };
+  }
+  if (
+    status === "blocked" ||
+    status === "active_paid" ||
+    status === "missing" ||
+    status === "invalid" ||
+    status === "conflict" ||
+    status === "forbidden"
+  ) {
+    return {
+      ok: false,
+      status: status === "forbidden" ? "invalid" : status,
+      message,
+      endsAt: typeof row.ends_at === "string" ? row.ends_at : undefined,
+      subscriptionId: typeof row.subscription_id === "string" ? row.subscription_id : undefined,
+    };
+  }
+  return { ok: false, status: "error", message };
 }

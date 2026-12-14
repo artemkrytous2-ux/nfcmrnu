@@ -16,6 +16,7 @@ import {
   unavailablePublicMenu,
 } from "@/lib/public-menu";
 import { publicMenuCacheTag } from "@/lib/public-menu-cache";
+import { syncBusinessCoverageState } from "@/lib/business-coverage";
 import { createServiceRoleClient } from "@/lib/supabase-service-role";
 import { getSupabaseServerUrl } from "@/lib/supabase-url";
 
@@ -23,7 +24,8 @@ type RestError = { code?: string; message?: string };
 
 /**
  * Server-only published menu snapshot for `/m/[slug]`.
- * Uses the anon/publishable key only. Cache key includes `slug` via `"use cache"` args.
+ * Coverage sync runs inside the cache boundary (on miss) so prerender stays valid.
+ * Orders/kassa still enforce coverage on every request.
  */
 export async function loadPublicMenuBySlug(slug: string): Promise<PublicMenuData> {
   "use cache";
@@ -38,6 +40,24 @@ async function readPublishedMenu(slug: string): Promise<PublicMenuData> {
   const url = getSupabaseServerUrl();
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim();
   if (!url || !key) return unavailablePublicMenu(slug);
+
+  // Expire + archive sync for enforced venues before reading published snapshot.
+  const admin = createServiceRoleClient();
+  if (admin) {
+    const { data: gate } = await admin
+      .from("businesses")
+      .select("id, is_blocked")
+      .eq("slug", slug)
+      .maybeSingle();
+    if (gate?.id && typeof gate.id === "string") {
+      if (gate.is_blocked === true) return unavailablePublicMenu(slug);
+      const coverage = await syncBusinessCoverageState(admin, gate.id);
+      // После sync архивные (истёкший trial/paid) не публикуются — как обычный lifecycle.
+      if (coverage.isArchived) {
+        return unavailablePublicMenu(slug);
+      }
+    }
+  }
 
   const business = await loadPublishedBusiness(url, key, slug);
   if (!business) return unavailablePublicMenu(slug);

@@ -993,10 +993,15 @@ function ConnectedVenuesStrip({
           {visible.map((business) => {
             const location = business.address?.trim() || "";
             const badge = connectedVenueBadge(business);
+            const trialActive = isActiveTrialSubscription(business);
             return (
               <li
                 key={business.id}
-                className="grid gap-1 rounded-xl border border-line bg-background/60 px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3"
+                className={`grid gap-1 rounded-xl border px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3 ${
+                  trialActive
+                    ? "border-[#ef4444]/35 bg-[#ef4444]/[0.07]"
+                    : "border-line bg-background/60"
+                }`}
               >
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-foreground">{business.name}</p>
@@ -1008,9 +1013,11 @@ function ConnectedVenuesStrip({
                 </div>
                 <span
                   className={`w-fit shrink-0 rounded-full border px-2.5 py-1 text-[11px] ${
-                    badge.tone === "accent"
-                      ? "border-accent/40 bg-accent/10 text-accent"
-                      : "border-line text-muted"
+                    badge.tone === "trial"
+                      ? "border-[#ef4444]/45 bg-[#ef4444]/15 text-[#ef4444]"
+                      : badge.tone === "accent"
+                        ? "border-accent/40 bg-accent/10 text-accent"
+                        : "border-line text-muted"
                   }`}
                 >
                   {badge.label}
@@ -1035,14 +1042,34 @@ function ConnectedVenuesStrip({
   );
 }
 
-function connectedVenueBadge(business: Business): { label: string; tone: "muted" | "accent" } {
+function isActiveTrialSubscription(business: Business): boolean {
+  const sub = business.subscription;
+  if (!sub || business.isArchived) return false;
+  return (
+    sub.planCode === "trial_14" &&
+    sub.status === "active" &&
+    sub.daysRemaining > 0 &&
+    isSubscriptionPeriodActive(sub)
+  );
+}
+
+function connectedVenueBadge(business: Business): {
+  label: string;
+  tone: "muted" | "accent" | "trial";
+} {
   if (business.isArchived) {
     return { label: "Архив", tone: "muted" };
+  }
+  if (isActiveTrialSubscription(business)) {
+    const days = business.subscription?.daysRemaining;
+    return {
+      label: typeof days === "number" ? `Пробный период · ${days} дн.` : "Пробный период",
+      tone: "trial",
+    };
   }
   if (isSubscriptionPeriodActive(business.subscription)) {
     const days = business.subscription?.daysRemaining;
     const base = business.subscription?.statusLabel?.trim() || "Активна";
-    // Only labels backed by subscription row fields — no invented «пробный»/«оплачено».
     return {
       label: typeof days === "number" ? `${base} · ${days} дн.` : base,
       tone: "accent",
@@ -1383,6 +1410,7 @@ function BusinessCard({
   const savingStatus = busy && action?.kind === "status";
   const statusTarget = statusChange(business);
   const published = isPublic(business);
+  const trialActive = isActiveTrialSubscription(business);
 
   const showNote = (message: string, tone: "muted" | "accent") => {
     setNoteTone(tone);
@@ -1560,7 +1588,11 @@ function BusinessCard({
       : null;
 
   return (
-    <li className="border-b border-line last:border-b-0">
+    <li
+      className={`border-b last:border-b-0 ${
+        trialActive ? "border-[#ef4444]/25 bg-[#ef4444]/[0.05]" : "border-line"
+      }`}
+    >
       <div className={`flex items-start gap-2 px-3 ${compact ? "py-3" : "py-3.5"} sm:px-4`}>
         <button
           type="button"
@@ -1583,9 +1615,17 @@ function BusinessCard({
                 Без владельца
               </span>
             ) : null}
-            <span className="rounded-full border border-line px-2 py-0.5 text-[11px] text-muted">
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                trialActive
+                  ? "border-[#ef4444]/45 bg-[#ef4444]/15 text-[#ef4444]"
+                  : "border-line text-muted"
+              }`}
+            >
               {business.subscription
-                ? `${business.subscription.statusLabel} · ${business.subscription.daysRemaining} дн.`
+                ? trialActive
+                  ? `Пробный период · ${business.subscription.daysRemaining} дн.`
+                  : `${business.subscription.statusLabel} · ${business.subscription.daysRemaining} дн.`
                 : "Без подписки"}
             </span>
           </div>

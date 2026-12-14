@@ -1,11 +1,12 @@
+import { syncBusinessCoverageState } from "@/lib/business-coverage";
 import { businessKindForCreate } from "@/lib/business-kind";
 import {
   daysRemaining,
-  isSubscriptionPeriodActive,
+  isSubscriptionPlanCode,
+  loadBusinessSubscriptionSummary,
   subscriptionStatusLabel,
-  syncBusinessArchivedFlag,
 } from "@/lib/subscription-lifecycle";
-import { isActivationPlanCode } from "@/lib/activation-plans";
+import { createServiceRoleClient } from "@/lib/supabase-service-role";
 import { requireSuperadmin, superadminDenied } from "@/lib/superadmin-server";
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -59,17 +60,26 @@ export async function GET(request: Request) {
     }
   }
 
-  // Auto-archive when coverage ended; unarchive when paid/trial is active again.
-  // Does not delete businesses — archive is reversible until permanent delete.
+  // Archive sync только для enforced (grant / история подписок). Legacy active без подписки не трогаем.
   const rows = data as BusinessRow[];
+  const admin = access.supabase;
   await Promise.all(
     rows.map(async (row) => {
-      const coverage = subByBusiness.get(row.id) ?? null;
-      const active = isSubscriptionPeriodActive(coverage);
-      const shouldArchive = !active;
-      if (row.is_archived === shouldArchive) return;
-      const synced = await syncBusinessArchivedFlag(access.supabase, row.id, active);
-      if (synced.ok) row.is_archived = shouldArchive;
+      const snapshot = await syncBusinessCoverageState(admin, row.id);
+      row.is_archived = snapshot.isArchived;
+      if (snapshot.summary && !subByBusiness.has(row.id)) {
+        subByBusiness.set(row.id, {
+          planCode: snapshot.summary.planCode,
+          endsAt: snapshot.summary.endsAt,
+          status: snapshot.summary.status,
+          daysRemaining: snapshot.summary.daysRemaining,
+          statusLabel: subscriptionStatusLabel(
+            snapshot.summary.status,
+            snapshot.summary.endsAt,
+            snapshot.summary.planCode,
+          ),
+        });
+      }
     }),
   );
 
@@ -98,23 +108,99 @@ export async function POST(request: Request) {
     return Response.json({ ok: false, status: "invalid", message: "Выберите тип сайта" }, { status: 400 });
   }
 
-  const { data, error } = await access.supabase
-    .from("businesses")
-    .insert({ name, slug, status: "draft", owner_id: null, kind })
-    .select("id, name, slug, status, address, owner_id, is_blocked, is_archived")
-    .maybeSingle();
+  // Атомарно: business + trial_14 в одной транзакции (RPC). Без trial заведение не создаётся.
+  const admin = createServiceRoleClient();
+  if (!admin) {
+    return Response.json(
+      { ok: false, status: "error", message: "Сервер временно недоступен (service_role)" },
+      { status: 503 },
+    );
+  }
 
-  if (error || !data) {
+  const { data: userData } = await access.supabase.auth.getUser();
+  const { data: created, error: createError } = await admin.rpc("create_business_with_trial", {
+    p_name: name,
+    p_slug: slug,
+    p_kind: kind,
+    p_actor_user_id: userData.user?.id ?? null,
+  });
+
+  if (createError) {
+    const text = (createError.message ?? "").toLowerCase();
+    if (
+      text.includes("create_business_with_trial") ||
+      text.includes("schema cache") ||
+      text.includes("does not exist")
+    ) {
+      return Response.json(
+        {
+          ok: false,
+          status: "migration_required",
+          message: "Примените supabase/safe-migrations/81-trial-14-final.sql",
+        },
+        { status: 503 },
+      );
+    }
+    return Response.json(
+      { ok: false, status: "error", message: "Не удалось создать заведение" },
+      { status: 500 },
+    );
+  }
+
+  const payload = created && typeof created === "object" ? (created as Record<string, unknown>) : null;
+  if (!payload || payload.ok !== true || typeof payload.business_id !== "string") {
+    const status = typeof payload?.status === "string" ? payload.status : "error";
     const message =
-      error?.code === "23505"
-        ? "Такой адрес страницы уже занят"
-        : "Не удалось создать заведение";
-    return Response.json({ ok: false, status: "invalid", message }, { status: 400 });
+      typeof payload?.message === "string" && payload.message.trim()
+        ? payload.message.trim()
+        : "Не удалось создать заведение с пробным периодом";
+    const http = status === "invalid" ? 400 : status === "already_used" || status === "conflict" ? 409 : 500;
+    return Response.json({ ok: false, status, message }, { status: http });
+  }
+
+  const businessId = payload.business_id;
+  await syncBusinessCoverageState(admin, businessId);
+
+  const refreshed = await admin
+    .from("businesses")
+    .select("id, name, slug, status, address, owner_id, is_blocked, is_archived")
+    .eq("id", businessId)
+    .maybeSingle();
+  if (!refreshed.data?.id) {
+    return Response.json(
+      { ok: false, status: "error", message: "Заведение создано, но не удалось прочитать результат" },
+      { status: 500 },
+    );
+  }
+
+  const row = refreshed.data as BusinessRow;
+  // Fail-closed: без активной подписки не считаем создание успешным.
+  const summary = await loadBusinessSubscriptionSummary(admin, businessId);
+  if (!summary || summary.status !== "active" || summary.daysRemaining <= 0) {
+    await admin.from("businesses").update({ is_archived: true, status: "draft" }).eq("id", businessId);
+    return Response.json(
+      {
+        ok: false,
+        status: "error",
+        message: "Пробный период не активирован — доступ закрыт. Повторите создание.",
+      },
+      { status: 500 },
+    );
   }
 
   return Response.json({
     ok: true,
-    business: { ...toBusiness(data as BusinessRow), subscription: null },
+    trialStarted: true,
+    business: {
+      ...toBusiness(row),
+      subscription: {
+        planCode: summary.planCode,
+        endsAt: summary.endsAt,
+        status: summary.status,
+        daysRemaining: summary.daysRemaining,
+        statusLabel: subscriptionStatusLabel(summary.status, summary.endsAt, summary.planCode),
+      },
+    },
   });
 }
 
@@ -149,11 +235,12 @@ function toSubscriptionSummary(row: SubscriptionRow) {
       : row.status === "expired" || remaining <= 0
         ? "expired"
         : "active";
+  const planCode = isSubscriptionPlanCode(row.plan_code) ? row.plan_code : null;
   return {
-    planCode: isActivationPlanCode(row.plan_code) ? row.plan_code : null,
+    planCode,
     endsAt: row.ends_at,
     status,
     daysRemaining: remaining,
-    statusLabel: subscriptionStatusLabel(status, row.ends_at),
+    statusLabel: subscriptionStatusLabel(status, row.ends_at, planCode),
   };
 }

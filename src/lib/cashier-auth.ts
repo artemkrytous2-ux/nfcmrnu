@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { shouldBlockPaidAccess, syncBusinessCoverageState } from "@/lib/business-coverage";
+import { createServiceRoleClient } from "@/lib/supabase-service-role";
 
 /**
  * Auth-кассиры приложения «КАССА» (migration 75).
@@ -184,6 +186,23 @@ export async function assertActiveCashierAccount(
     return { ok: false, message: "Кассир не подтверждён" };
   }
 
+  // Expire + archive sync on every kassa request (trial/paid). No Cron required.
+  const admin = createServiceRoleClient();
+  if (!admin) {
+    return { ok: false, message: "Заведение недоступно" };
+  }
+
+  let coverage: Awaited<ReturnType<typeof syncBusinessCoverageState>>;
+  try {
+    coverage = await syncBusinessCoverageState(admin, row.business_id);
+  } catch {
+    return { ok: false, message: "Заведение недоступно" };
+  }
+
+  if (shouldBlockPaidAccess(coverage) || coverage.isArchived) {
+    return { ok: false, message: "Заведение недоступно" };
+  }
+
   return {
     ok: true,
     context: {
@@ -242,7 +261,9 @@ export async function loadActiveCashierAccountByAuthUserId(
   if (businessError || !business) {
     return { ok: false, message: "Заведение не найдено" };
   }
-  if (business.is_blocked === true || business.is_archived === true) {
+  const { syncBusinessCoverageState } = await import("@/lib/business-coverage");
+  const coverage = await syncBusinessCoverageState(admin, data.business_id);
+  if (business.is_blocked === true || coverage.isArchived || business.is_archived === true) {
     return { ok: false, message: "Заведение недоступно" };
   }
 

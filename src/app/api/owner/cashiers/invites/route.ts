@@ -31,18 +31,21 @@ export async function POST(request: Request) {
   if (!business) {
     return Response.json({ ok: false, status: "missing", message: "Заведение не найдено" }, { status: 404 });
   }
-  if (business.is_blocked || business.is_archived) {
-    return Response.json(
-      { ok: false, status: "forbidden", message: "Заведение недоступно" },
-      { status: 403 },
-    );
-  }
-
   const admin = createServiceRoleClient();
   if (!admin) {
     return Response.json(
       { ok: false, status: "error", message: "Сервер временно недоступен" },
       { status: 503 },
+    );
+  }
+
+  // Обычный lifecycle: expire + archive sync, затем стандартный archive/block gate.
+  const { syncBusinessCoverageState } = await import("@/lib/business-coverage");
+  const coverage = await syncBusinessCoverageState(admin, business.id);
+  if (business.is_blocked || coverage.isArchived || business.is_archived) {
+    return Response.json(
+      { ok: false, status: "forbidden", message: "Заведение недоступно" },
+      { status: 403 },
     );
   }
 

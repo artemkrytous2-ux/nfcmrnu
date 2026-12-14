@@ -70,7 +70,9 @@ export async function loginCashierWithSlug(args: {
   if (!business || typeof business.id !== "string") {
     return { ok: false, status: "invalid", message: GENERIC_LOGIN_ERROR, httpStatus: 401 };
   }
-  if (business.is_blocked === true || business.is_archived === true) {
+  const { syncBusinessCoverageState } = await import("@/lib/business-coverage");
+  const coverage = await syncBusinessCoverageState(args.admin, business.id);
+  if (business.is_blocked === true || coverage.isArchived || business.is_archived === true) {
     // Same generic message — do not leak venue state to strangers.
     return { ok: false, status: "invalid", message: GENERIC_LOGIN_ERROR, httpStatus: 401 };
   }

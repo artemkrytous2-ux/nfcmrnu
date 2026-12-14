@@ -313,6 +313,8 @@ async function runTransfer(
   const productMap = await ensureProducts(input.admin, businessId, payload.menu.dishes, categoryMap);
   await transferMedia(input.admin, row.id, businessId, payload, productMap);
 
+  // Paid-план из заявки. Trial сюда НЕ назначаем: trial только при создании
+  // обычного заведения через /api/superadmin/businesses (POST), once via business_trial_grants.
   const subscriptionId = await ensureSubscription(input, row, businessId, planCode);
 
   const activatedBusiness = await input.admin

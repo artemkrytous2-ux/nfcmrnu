@@ -51,6 +51,7 @@ const actionLabel: Record<string, string> = {
 };
 
 const planLabel: Record<string, string> = {
+  trial_14: "Пробный период · 14 дней",
   month_990: "1 месяц · 990 ₽",
   months6_5490: "6 месяцев · 5 490 ₽",
 };
@@ -94,6 +95,31 @@ export function SuperadminSubscriptionPanel({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [open, load]);
+
+  const grantTrial = async () => {
+    if (pending) return;
+    setPending(true);
+    setError("");
+    setNotice("");
+    const result = await authorized(`/api/superadmin/businesses/${businessId}/subscription/trial`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    setPending(false);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    const sub = result.payload.subscription;
+    const newEnds =
+      sub && typeof sub === "object" && typeof (sub as { endsAt?: unknown }).endsAt === "string"
+        ? formatDate((sub as { endsAt: string }).endsAt)
+        : "";
+    setNotice(newEnds ? `Пробный период выдан до ${newEnds}.` : "Пробный период выдан.");
+    await load();
+    onChanged?.();
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -157,7 +183,9 @@ export function SuperadminSubscriptionPanel({
       {!forceOpen ? <p className="text-sm text-muted">{businessName}</p> : null}
       {subscription ? (
         <p className={`${forceOpen ? "" : "mt-2"} break-words text-[15px] leading-6`}>
-          {subscription.statusLabel}
+          {subscription.planCode === "trial_14" && subscription.daysRemaining > 0
+            ? "Пробный период"
+            : subscription.statusLabel}
           {" · "}
           {subscription.planCode ? planLabel[subscription.planCode] ?? subscription.planCode : "без тарифа"}
           {" · до "}
@@ -168,6 +196,22 @@ export function SuperadminSubscriptionPanel({
       ) : (
         <p className={`${forceOpen ? "" : "mt-2"} text-sm text-muted`}>Активной подписки нет.</p>
       )}
+
+      {/* Trial выдаётся автоматически при создании заведения. Кнопка — только запасной ручной путь. */}
+      {!subscription ||
+      subscription.status !== "active" ||
+      subscription.daysRemaining <= 0 ? (
+        <div className="mt-1 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => void grantTrial()}
+            className="panel-btn panel-btn-ghost w-full text-sm sm:w-auto"
+          >
+            {pending ? "Выдаём…" : "Выдать trial вручную (если не выдан при создании)"}
+          </button>
+        </div>
+      ) : null}
 
       <form onSubmit={(event) => void submit(event)} className="mt-1 grid gap-3">
         <label className="grid gap-1.5 text-sm">

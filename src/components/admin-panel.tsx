@@ -8,7 +8,7 @@ import {
   LazyOwnerMessages,
   LazyOwnerNotifications,
 } from "@/components/owner-admin-lazy";
-import { OwnerBillingBar } from "@/components/owner-billing-bar";
+import { OwnerBillingBar, OwnerSubscriptionSection } from "@/components/owner-billing-bar";
 import {
   panelBtnAccentOutlineClass,
   panelBtnGhostClass,
@@ -1398,6 +1398,7 @@ function MenuEditor({
           }}
         />
         <LazyOwnerNotifications venueSlug={site?.slug ?? ""} />
+        <OwnerSubscriptionSection />
       </div>
     );
   }

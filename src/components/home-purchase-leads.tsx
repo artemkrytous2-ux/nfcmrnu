@@ -25,7 +25,14 @@ type LeadContextValue = {
 
 const LeadContext = createContext<LeadContextValue | null>(null);
 
-export function HomePurchaseLeadsProvider({ children }: { children: ReactNode }) {
+export function HomePurchaseLeadsProvider({
+  children,
+  onLeadSent,
+}: {
+  children: ReactNode;
+  /** Fired after a lead is accepted by the server (does not activate a subscription). */
+  onLeadSent?: () => void;
+}) {
   const [offerCode, setOfferCode] = useState<HomePurchaseOfferCode | null>(null);
   const openLead = useCallback((code: HomePurchaseOfferCode) => {
     setOfferCode(code);
@@ -36,7 +43,9 @@ export function HomePurchaseLeadsProvider({ children }: { children: ReactNode })
   return (
     <LeadContext.Provider value={value}>
       {children}
-      {offerCode ? <HomePurchaseLeadModal offerCode={offerCode} onClose={close} /> : null}
+      {offerCode ? (
+        <HomePurchaseLeadModal offerCode={offerCode} onClose={close} onLeadSent={onLeadSent} />
+      ) : null}
     </LeadContext.Provider>
   );
 }
@@ -64,9 +73,11 @@ export function HomePurchaseButton({
 function HomePurchaseLeadModal({
   offerCode,
   onClose,
+  onLeadSent,
 }: {
   offerCode: HomePurchaseOfferCode;
   onClose: () => void;
+  onLeadSent?: () => void;
 }) {
   const offer = resolveHomePurchaseOffer(offerCode);
   const titleId = useId();
@@ -132,6 +143,7 @@ function HomePurchaseLeadModal({
         return;
       }
       setSent(true);
+      onLeadSent?.();
     } catch {
       setError("Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.");
     } finally {

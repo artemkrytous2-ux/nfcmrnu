@@ -5,7 +5,7 @@ import { SiteShell } from "@/components/site-shell";
 export const metadata: Metadata = {
   title: "Попробовать бесплатно — NFCMENU",
   description:
-    "Персональная демоверсия NFCMENU: регистрация или вход без создания настоящего заведения.",
+    "Зарегистрируйте настоящее заведение NFCMENU и получите полный доступ на 14 дней бесплатно.",
 };
 
 export default function TryPage() {

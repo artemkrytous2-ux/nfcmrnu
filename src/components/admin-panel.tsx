@@ -8,6 +8,7 @@ import {
   LazyOwnerMessages,
   LazyOwnerNotifications,
 } from "@/components/owner-admin-lazy";
+import { OwnerBillingBar } from "@/components/owner-billing-bar";
 import {
   panelBtnAccentOutlineClass,
   panelBtnGhostClass,
@@ -729,6 +730,8 @@ function MenuEditor({
             ) : null}
           </div>
         </header>
+
+        <OwnerBillingBar />
 
         <h1 className={`${panelH1Class} mt-7`}>{copy.pageTitle}</h1>
         <p className={panelLeadClass}>{copy.pageSubtitle}</p>

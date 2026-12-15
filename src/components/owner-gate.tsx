@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import Link from "next/link";
 import { AdminInstallPrompt } from "@/components/admin-install-prompt";
@@ -24,7 +24,7 @@ type Phase =
   | "connectionError";
 
 export function OwnerGate() {
-  const [phase, setPhase] = useState<Phase>("checking");
+  const [phase, setPhaseState] = useState<Phase>("checking");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [accountEmail, setAccountEmail] = useState("");
@@ -39,7 +39,10 @@ export function OwnerGate() {
   const attemptRef = useRef(0);
   const runBootRef = useRef<() => void>(() => {});
 
-  phaseRef.current = phase;
+  const setPhase = useCallback((next: Phase) => {
+    phaseRef.current = next;
+    setPhaseState(next);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -47,9 +50,14 @@ export function OwnerGate() {
     try {
       supabase = getSupabase();
     } catch {
-      setGateError("Supabase не настроен. Проверьте .env.local и перезапустите приложение.");
-      setPhase("error");
-      return;
+      queueMicrotask(() => {
+        if (!active) return;
+        setGateError("Supabase не настроен. Проверьте .env.local и перезапустите приложение.");
+        setPhase("error");
+      });
+      return () => {
+        active = false;
+      };
     }
     const watch = createConnectionBootWatch(() => {
       if (!active) return;
@@ -130,7 +138,9 @@ export function OwnerGate() {
     };
     runBootRef.current = runBoot;
 
-    runBoot();
+    queueMicrotask(() => {
+      if (active) runBoot();
+    });
 
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!active) return;
@@ -143,7 +153,7 @@ export function OwnerGate() {
       watch.dispose();
       data.subscription.unsubscribe();
     };
-  }, []);
+  }, [setPhase]);
 
   const retryConnection = () => {
     signedInUserId.current = null;
@@ -277,9 +287,12 @@ export function OwnerGate() {
           <section className="panel-card mt-0">
             <h1 className="panel-h1">Заведение пока не создано</h1>
             <p className="panel-muted mt-2 max-w-xl">
-              Аккаунт найден, но администратор NFCMENU ещё не привязал к нему заведение. Когда
-              заведение появится, кабинет откроется после повторного входа.
+              Аккаунт найден, но заведение ещё не создано. Откройте «Попробовать бесплатно», укажите
+              название и адрес страницы — или дождитесь, пока администратор NFCMENU привяжет заведение.
             </p>
+            <Link href="/try" className={`${authPrimaryButton} mt-6 max-w-xs`}>
+              Создать заведение на 14 дней
+            </Link>
           </section>
         </div>
       ) : null}

@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function TryPage() {
   return (
-    <div className="home">
+    <div className="home panel min-h-dvh">
       <SiteShell bare>
         <TryGate />
       </SiteShell>

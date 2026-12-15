@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -27,7 +27,7 @@ type Mode = "login" | "register";
 
 export function TryGate() {
   const router = useRouter();
-  const [phase, setPhase] = useState<Phase>("checking");
+  const [phase, setPhaseState] = useState<Phase>("checking");
   const [mode, setMode] = useState<Mode>("register");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -37,13 +37,28 @@ export function TryGate() {
   const [formNotice, setFormNotice] = useState("");
   const [gateError, setGateError] = useState("");
   const [pending, setPending] = useState(false);
-  const signedInUserId = useRef<string | null>(null);
+  /** Mirror of signedInUserIdRef for render branches (refs must not be read during render). */
+  const [hasSignedInUser, setHasSignedInUser] = useState(false);
+  const signedInUserIdRef = useRef<string | null>(null);
   const businessRequest = useRef(0);
   const phaseRef = useRef<Phase>("checking");
   const attemptRef = useRef(0);
   const runBootRef = useRef<() => void>(() => {});
 
-  phaseRef.current = phase;
+  const setPhase = useCallback((next: Phase) => {
+    phaseRef.current = next;
+    setPhaseState(next);
+  }, []);
+
+  const clearSignedInUser = useCallback(() => {
+    signedInUserIdRef.current = null;
+    setHasSignedInUser(false);
+  }, []);
+
+  const rememberSignedInUser = useCallback((userId: string) => {
+    signedInUserIdRef.current = userId;
+    setHasSignedInUser(true);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -51,8 +66,12 @@ export function TryGate() {
     try {
       supabase = getSupabase();
     } catch {
-      setGateError("Supabase не настроен. Проверьте .env.local и перезапустите приложение.");
-      setPhase("error");
+      // Defer: avoid synchronous setState inside the effect body (react-hooks/set-state-in-effect).
+      queueMicrotask(() => {
+        if (!active) return;
+        setGateError("Supabase не настроен. Проверьте .env.local и перезапустите приложение.");
+        setPhase("error");
+      });
       return;
     }
 
@@ -116,7 +135,7 @@ export function TryGate() {
       }
       if (!userData.user || userData.user.id !== session.user.id) {
         watch.disarm();
-        signedInUserId.current = null;
+        clearSignedInUser();
         setAccountEmail("");
         setGateError("Сессия не подтверждена. Войдите снова.");
         setPhase("signedOut");
@@ -124,9 +143,9 @@ export function TryGate() {
       }
 
       setAccountEmail(userData.user.email ?? session.user.email ?? "");
-      if (signedInUserId.current === userData.user.id) return;
+      if (signedInUserIdRef.current === userData.user.id) return;
 
-      signedInUserId.current = userData.user.id;
+      rememberSignedInUser(userData.user.id);
       setPhase("checkingBusiness");
       watch.kick(attempt);
       void loadBusiness(userData.user.id, attempt);
@@ -138,7 +157,7 @@ export function TryGate() {
 
       if (!session?.user?.id) {
         watch.disarm();
-        signedInUserId.current = null;
+        clearSignedInUser();
         setDemoUserId(null);
         setAccountEmail("");
         setGateError("");
@@ -151,7 +170,7 @@ export function TryGate() {
     const runBoot = () => {
       const attempt = watch.beginAttempt();
       attemptRef.current = attempt;
-      signedInUserId.current = null;
+      clearSignedInUser();
       setGateError("");
       setPhase("checking");
 
@@ -180,7 +199,7 @@ export function TryGate() {
       watch.dispose();
       data.subscription.unsubscribe();
     };
-  }, [router]);
+  }, [router, setPhase, clearSignedInUser, rememberSignedInUser]);
 
   const retryConnection = () => {
     runBootRef.current();
@@ -283,7 +302,7 @@ export function TryGate() {
     );
   }
 
-  if (phase === "error" && !signedInUserId.current) {
+  if (phase === "error" && !hasSignedInUser) {
     return (
       <div className="mx-auto w-full max-w-md px-5 py-16 sm:px-8">
         <section className="rounded-3xl border border-line bg-card p-6 sm:p-8">
@@ -302,11 +321,11 @@ export function TryGate() {
     return (
       <div className="min-h-dvh w-full">
         <div className="flex min-h-dvh w-full items-center justify-center px-4 py-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-          <section className="w-full max-w-md rounded-3xl border border-line bg-card px-5 py-6 sm:px-8 sm:py-8">
+          <section className="panel-card mt-0 w-full max-w-md">
             <Link href="/" className="text-[15px] font-extrabold tracking-[0.04em] text-accent uppercase">
               NFCMENU
             </Link>
-            <h1 className="mt-6 text-[28px] leading-[1.05] font-extrabold tracking-[-0.03em] text-foreground">
+            <h1 className="panel-h1 mt-6">
               {mode === "register" ? "Попробовать бесплатно" : "Вход в демо"}
             </h1>
             <p className="mt-3 text-[15px] leading-6 text-muted">

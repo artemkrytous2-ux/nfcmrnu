@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function TryResetPasswordPage() {
   return (
-    <div className="home min-h-full">
+    <div className="home panel min-h-full">
       <PasswordReset
         resetPath={TRY_RESET_PATH}
         recoverHref="/try/recover"

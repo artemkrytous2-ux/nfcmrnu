@@ -9,9 +9,34 @@
 
 import { logGuestPush, pushEndpointHost } from "@/lib/guest-push-log";
 
+const MARKETING_CONSENT_PREFIX = "nfcmenu:guest-venue-marketing-ok:";
+
 export type GuestVenuePushClientResult =
   | { ok: true }
   | { ok: false; message: string; denied?: boolean; missingSubscription?: boolean };
+
+/** Device+venue flag set only after the guest taps «Подключить» and marketing upsert succeeds. */
+export function isGuestVenueMarketingOptedIn(slug: string): boolean {
+  if (typeof window === "undefined") return false;
+  const clean = slug.trim().toLowerCase();
+  if (!clean) return false;
+  try {
+    return window.localStorage.getItem(`${MARKETING_CONSENT_PREFIX}${clean}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function markGuestVenueMarketingOptedIn(slug: string) {
+  if (typeof window === "undefined") return;
+  const clean = slug.trim().toLowerCase();
+  if (!clean) return;
+  try {
+    window.localStorage.setItem(`${MARKETING_CONSENT_PREFIX}${clean}`, "1");
+  } catch {
+    // ignore quota / private mode
+  }
+}
 
 export function guestVenuePushSupported(): boolean {
   if (typeof window === "undefined") return false;
@@ -93,6 +118,7 @@ export async function subscribeGuestVenueMarketingPush(input: {
     };
   }
 
+  markGuestVenueMarketingOptedIn(slug);
   logGuestPush("venue.client.subscribe_ok", {
     slugLen: slug.length,
     endpointHost: pushEndpointHost(keys.endpoint),
@@ -167,15 +193,21 @@ async function readExistingPushSubscriptionKeys(): Promise<{
   auth: string;
 } | null> {
   try {
-    const registration = await navigator.serviceWorker.ready;
+    const registration =
+      (await navigator.serviceWorker.getRegistration("/")) ??
+      (await navigator.serviceWorker.ready);
     const subscription = await registration.pushManager.getSubscription();
     if (!subscription) return null;
 
     const json = subscription.toJSON();
-    const endpoint = typeof json.endpoint === "string" ? json.endpoint : "";
+    const endpoint =
+      (typeof json.endpoint === "string" && json.endpoint) || subscription.endpoint || "";
     const p256dh =
-      json.keys && typeof json.keys.p256dh === "string" ? json.keys.p256dh : "";
-    const auth = json.keys && typeof json.keys.auth === "string" ? json.keys.auth : "";
+      (json.keys && typeof json.keys.p256dh === "string" && json.keys.p256dh) ||
+      encodePushKey(subscription.getKey("p256dh"));
+    const auth =
+      (json.keys && typeof json.keys.auth === "string" && json.keys.auth) ||
+      encodePushKey(subscription.getKey("auth"));
     if (!endpoint || !p256dh || !auth) return null;
 
     return { endpoint, p256dh, auth };
@@ -183,4 +215,14 @@ async function readExistingPushSubscriptionKeys(): Promise<{
     logGuestPush("venue.client.read_subscription_failed", {}, error);
     return null;
   }
+}
+
+function encodePushKey(buffer: ArrayBuffer | null): string {
+  if (!buffer) return "";
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 1) {
+    binary += String.fromCharCode(bytes[index]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }

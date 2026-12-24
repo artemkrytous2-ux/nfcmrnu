@@ -47,6 +47,7 @@ type OwnerMarketingProps = {
 };
 
 type Notice = { tone: "error" | "success"; text: string };
+type MarketingTab = "push" | "qr";
 
 function downloadDataUrl(dataUrl: string, fileName: string) {
   const link = document.createElement("a");
@@ -177,6 +178,7 @@ export function OwnerMarketingSection({
   defaultOpen = false,
 }: OwnerMarketingProps) {
   const [open, setOpen] = useState(defaultOpen);
+  const [marketingTab, setMarketingTab] = useState<MarketingTab>("push");
   const [discountInput, setDiscountInput] = useState("");
   const [qrPayload, setQrPayload] = useState<MarketingQrAssets | null>(null);
   const [busy, setBusy] = useState<"ahead-png" | "ahead-pdf" | null>(null);
@@ -239,7 +241,7 @@ export function OwnerMarketingSection({
       const token = data.session?.access_token;
       if (!token) {
         setPushQuota(null);
-        setPushQuotaError("Войдите снова, чтобы увидеть подписчиков.");
+        setPushQuotaError("Войдите снова, чтобы отправить уведомление.");
         return null;
       }
       const response = await fetch("/api/owner/venue-push/quota", {
@@ -386,17 +388,13 @@ export function OwnerMarketingSection({
       }
 
       pushIdempotencyKeyRef.current = null;
-      const recipients =
-        typeof json.recipientsTotal === "number" ? Math.max(0, Math.floor(json.recipientsTotal)) : 0;
       const alreadyExists = json.alreadyExists === true;
       setPushBody("");
       setPushNotice({
         tone: "success",
         text: alreadyExists
           ? "Рассылка уже была создана ранее — повтор не засчитан."
-          : recipients > 0
-            ? `Уведомление поставлено в очередь для ${recipients} ${subscribersGenitive(recipients)}.`
-            : "Уведомление поставлено в очередь.",
+          : "Уведомление поставлено в очередь.",
       });
       await refreshPushQuota();
     } catch {
@@ -483,192 +481,235 @@ export function OwnerMarketingSection({
       </button>
       {open ? (
         <div className="panel-collapse-body min-w-0">
-          <div className="grid min-w-0 gap-5">
-            <div className="min-w-0 border-b border-line pb-5">
-              <p className="panel-eyebrow text-accent">Уведомления для клиентов</p>
-              <p className="mt-2 text-sm leading-6 text-muted">
-                Короткое push-сообщение получат гости, которые включили уведомления этого заведения
-                (готовность заказа и акции). Не больше {pushQuota?.limit ?? 3} рассылок за 7 дней.
-              </p>
-
-              {pushQuotaLoading && !pushQuota ? (
-                <p className="mt-3 text-sm text-muted">Загружаем статистику…</p>
-              ) : null}
-              {pushQuotaError ? (
-                <p className="mt-3 text-sm panel-danger-text" role="alert">
-                  {pushQuotaError}
-                </p>
-              ) : null}
-
-              {pushQuota ? (
-                <ul className="mt-3 grid gap-1 text-sm leading-6 text-muted">
-                  <li>
-                    Подписчики:{" "}
-                    <span className="text-foreground">{pushQuota.activeRecipients}</span>
-                  </li>
-                  <li>
-                    Рассылки за 7 дней:{" "}
-                    <span className="text-foreground">
-                      {pushQuota.used} из {pushQuota.limit}
-                    </span>
-                    {pushQuota.remaining > 0 ? (
-                      <>
-                        {" "}
-                        · осталось{" "}
-                        <span className="text-foreground">{pushQuota.remaining}</span>
-                      </>
-                    ) : null}
-                  </li>
-                  {pushQuota.remaining < 1 ? (
-                    <li>
-                      Следующая рассылка:{" "}
-                      <span className="text-foreground">
-                        {formatNextAvailableAt(pushQuota.nextAvailableAt)}
-                      </span>
-                    </li>
-                  ) : null}
-                </ul>
-              ) : null}
-
-              <label className="mt-4 grid min-w-0 gap-2 text-sm">
-                <span className="text-muted">Текст акции</span>
-                <textarea
-                  value={pushBody}
-                  maxLength={VENUE_PUSH_BODY_MAX}
-                  rows={3}
-                  disabled={pushSending}
-                  onChange={(event) => setPushBody(event.target.value.slice(0, VENUE_PUSH_BODY_MAX))}
-                  className="panel-field min-h-[5.5rem] resize-y"
-                  aria-describedby="venue-push-body-hint"
-                  placeholder="Например: сегодня −20% на кофе до 18:00"
-                />
-                <span id="venue-push-body-hint" className="text-[13px] leading-5 text-muted">
-                  До {VENUE_PUSH_BODY_MAX} символов. {pushBody.length} / {VENUE_PUSH_BODY_MAX}
-                  {pushBody.length >= VENUE_PUSH_BODY_MAX
-                    ? " — достигнут лимит длины."
-                    : ""}
-                </span>
-              </label>
-
-              {pushQuota && pushQuota.activeRecipients < 1 ? (
-                <p className="mt-3 text-sm text-muted" role="status">
-                  Пока нет подписчиков — отправка недоступна. Гости подключают уведомления после
-                  заказа на странице меню.
-                </p>
-              ) : pushQuota && pushQuota.activeRecipients > 0 ? (
-                <p className="mt-3 text-sm text-muted" role="status">
-                  Получат уведомление: {pushQuota.activeRecipients}{" "}
-                  {subscribersNominative(pushQuota.activeRecipients)}.
-                </p>
-              ) : null}
-
-              <div className="mt-3">
-                <button
-                  type="button"
-                  disabled={!pushCanSend}
-                  onClick={() => void sendVenuePushCampaign()}
-                  className="panel-btn panel-btn-primary w-full sm:w-auto"
-                >
-                  {pushSending ? "Отправляем…" : "Отправить уведомление"}
-                </button>
-              </div>
-
-              {pushNotice ? (
-                <p
-                  className={`mt-3 text-sm ${
-                    pushNotice.tone === "error" ? "panel-danger-text" : "text-accent"
-                  }`}
-                  role={pushNotice.tone === "error" ? "alert" : "status"}
-                >
-                  {pushNotice.text}
-                </p>
-              ) : null}
-            </div>
-
-            <div className="min-w-0">
-              <p className="panel-eyebrow text-accent">Флаер «Заказывайте заранее!»</p>
-              <p className="mt-2 text-sm leading-6 text-muted">
-                Название и иконка подставляются из «Моё приложение» и названия заведения. QR ведёт на ваше меню.
-                Текст предложения можно оставить пустым — блок на флаере скрывается. Настройки хранятся только в
-                этом сеансе.
-              </p>
-            </div>
-
-            {!menuUrl ? (
-              <p className="text-sm panel-danger-text" role="alert">
-                Опубликуйте страницу заведения, чтобы сгенерировать рабочий QR-код.
-              </p>
-            ) : (
-              <p className="break-all text-sm text-muted">
-                QR ведёт на:{" "}
-                <a href={menuUrl} target="_blank" rel="noopener noreferrer" className="text-accent underline">
-                  {menuUrl}
-                </a>
-              </p>
-            )}
-
-            <label className="grid min-w-0 gap-2 text-sm">
-              <span className="text-muted">Текст скидочного предложения</span>
-              <textarea
-                value={discountInput}
-                placeholder={ORDER_AHEAD_OFFER_PLACEHOLDER}
-                maxLength={ORDER_AHEAD_OFFER_MAX_LENGTH}
-                rows={3}
-                onChange={(event) => setDiscountInput(normalizeOrderAheadDiscountInput(event.target.value))}
-                className="panel-field min-h-[5.5rem] resize-y"
-                aria-describedby="order-ahead-discount-hint"
-              />
-              <span id="order-ahead-discount-hint" className="text-[13px] leading-5 text-muted">
-                Свободная формулировка. Пустое поле — без блока предложения на флаере.
-                {discountInput.length > 0 ? ` ${discountInput.length} / ${ORDER_AHEAD_OFFER_MAX_LENGTH}` : ""}
-              </span>
-            </label>
-
-            <div className="min-w-0">
-              <p className="panel-eyebrow text-accent">Предпросмотр</p>
-              <div className="mt-3 max-w-full overflow-hidden rounded-2xl border border-line bg-background p-3">
-                <PreviewFrame width={ORDER_AHEAD_FLYER_WIDTH} height={ORDER_AHEAD_FLYER_HEIGHT}>
-                  <OrderAheadFlyerCanvas
-                    ref={orderAheadRef}
-                    appTitle={appTitle}
-                    appIconSrc={appIconSrc}
-                    qrDataUrl={qrDataUrl}
-                    discountLabel={discountLabel}
-                  />
-                </PreviewFrame>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-              <button
-                type="button"
-                disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
-                onClick={() => void exportOrderAheadPng()}
-                className="panel-btn panel-btn-primary w-full sm:w-auto"
-              >
-                {busy === "ahead-png" ? "Готовим PNG…" : "Скачать флаер PNG"}
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
-                onClick={() => void exportOrderAheadPdf()}
-                className="panel-btn panel-btn-ghost w-full sm:w-auto"
-              >
-                {busy === "ahead-pdf" ? "Готовим PDF…" : "Скачать флаер PDF"}
-              </button>
-            </div>
-
-            {notice ? (
-              <p
-                className={`text-sm ${notice.tone === "error" ? "panel-danger-text" : "text-accent"}`}
-                role={notice.tone === "error" ? "alert" : "status"}
-              >
-                {notice.text}
-              </p>
-            ) : null}
+          <div
+            className="mb-5 grid grid-cols-2 gap-1 rounded-2xl border border-line bg-card p-1"
+            role="tablist"
+            aria-label="Подразделы маркетинга"
+          >
+            <button
+              type="button"
+              role="tab"
+              id="owner-marketing-tab-push"
+              aria-selected={marketingTab === "push"}
+              aria-controls="owner-marketing-panel-push"
+              onClick={() => setMarketingTab("push")}
+              className={`min-h-11 rounded-xl px-2 text-sm font-semibold transition ${
+                marketingTab === "push"
+                  ? "bg-accent text-[#062117] shadow-sm"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              PUSH-рассылки
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="owner-marketing-tab-qr"
+              aria-selected={marketingTab === "qr"}
+              aria-controls="owner-marketing-panel-qr"
+              onClick={() => setMarketingTab("qr")}
+              className={`min-h-11 rounded-xl px-2 text-sm font-semibold transition ${
+                marketingTab === "qr"
+                  ? "bg-accent text-[#062117] shadow-sm"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              QR
+            </button>
           </div>
 
-          <OwnerMarketingReviewFlyers venueName={venueName} slug={slug} />
+          {marketingTab === "push" ? (
+            <div
+              id="owner-marketing-panel-push"
+              role="tabpanel"
+              aria-labelledby="owner-marketing-tab-push"
+              className="grid min-w-0 gap-5"
+            >
+              <div className="min-w-0">
+                <p className="panel-eyebrow text-accent">Уведомления для клиентов</p>
+                <p className="mt-2 text-sm leading-6 text-muted">
+                  Короткое push-сообщение получат гости, которые включили уведомления этого заведения
+                  (готовность заказа и акции). Не больше {pushQuota?.limit ?? 3} рассылок за 7 дней.
+                </p>
+
+                {pushQuotaLoading && !pushQuota ? (
+                  <p className="mt-3 text-sm text-muted">Загружаем статистику…</p>
+                ) : null}
+                {pushQuotaError ? (
+                  <p className="mt-3 text-sm panel-danger-text" role="alert">
+                    {pushQuotaError}
+                  </p>
+                ) : null}
+
+                {pushQuota ? (
+                  <ul className="mt-3 grid gap-1 text-sm leading-6 text-muted">
+                    <li>
+                      Рассылки за 7 дней:{" "}
+                      <span className="text-foreground">
+                        {pushQuota.used} из {pushQuota.limit}
+                      </span>
+                      {pushQuota.remaining > 0 ? (
+                        <>
+                          {" "}
+                          · осталось{" "}
+                          <span className="text-foreground">{pushQuota.remaining}</span>
+                        </>
+                      ) : null}
+                    </li>
+                    {pushQuota.remaining < 1 ? (
+                      <li>
+                        Следующая рассылка:{" "}
+                        <span className="text-foreground">
+                          {formatNextAvailableAt(pushQuota.nextAvailableAt)}
+                        </span>
+                      </li>
+                    ) : null}
+                  </ul>
+                ) : null}
+
+                <label className="mt-4 grid min-w-0 gap-2 text-sm">
+                  <span className="text-muted">Текст акции</span>
+                  <textarea
+                    value={pushBody}
+                    maxLength={VENUE_PUSH_BODY_MAX}
+                    rows={3}
+                    disabled={pushSending}
+                    onChange={(event) => setPushBody(event.target.value.slice(0, VENUE_PUSH_BODY_MAX))}
+                    className="panel-field min-h-[5.5rem] resize-y"
+                    aria-describedby="venue-push-body-hint"
+                    placeholder="Например: сегодня −20% на кофе до 18:00"
+                  />
+                  <span id="venue-push-body-hint" className="text-[13px] leading-5 text-muted">
+                    До {VENUE_PUSH_BODY_MAX} символов. {pushBody.length} / {VENUE_PUSH_BODY_MAX}
+                    {pushBody.length >= VENUE_PUSH_BODY_MAX
+                      ? " — достигнут лимит длины."
+                      : ""}
+                  </span>
+                </label>
+
+                {pushQuota && pushQuota.activeRecipients < 1 ? (
+                  <p className="mt-3 text-sm text-muted" role="status">
+                    Пока нет подписчиков — отправка недоступна. Гости подключают уведомления после
+                    заказа на странице меню.
+                  </p>
+                ) : null}
+
+                <div className="mt-3">
+                  <button
+                    type="button"
+                    disabled={!pushCanSend}
+                    onClick={() => void sendVenuePushCampaign()}
+                    className="panel-btn panel-btn-primary w-full sm:w-auto"
+                  >
+                    {pushSending ? "Отправляем…" : "Отправить уведомление"}
+                  </button>
+                </div>
+
+                {pushNotice ? (
+                  <p
+                    className={`mt-3 text-sm ${
+                      pushNotice.tone === "error" ? "panel-danger-text" : "text-accent"
+                    }`}
+                    role={pushNotice.tone === "error" ? "alert" : "status"}
+                  >
+                    {pushNotice.text}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          ) : (
+            <div
+              id="owner-marketing-panel-qr"
+              role="tabpanel"
+              aria-labelledby="owner-marketing-tab-qr"
+            >
+              <div className="grid min-w-0 gap-5">
+                <div className="min-w-0">
+                  <p className="panel-eyebrow text-accent">Флаер «Заказывайте заранее!»</p>
+                  <p className="mt-2 text-sm leading-6 text-muted">
+                    Название и иконка подставляются из «Моё приложение» и названия заведения. QR ведёт на ваше меню.
+                    Текст предложения можно оставить пустым — блок на флаере скрывается. Настройки хранятся только в
+                    этом сеансе.
+                  </p>
+                </div>
+
+                {!menuUrl ? (
+                  <p className="text-sm panel-danger-text" role="alert">
+                    Опубликуйте страницу заведения, чтобы сгенерировать рабочий QR-код.
+                  </p>
+                ) : (
+                  <p className="break-all text-sm text-muted">
+                    QR ведёт на:{" "}
+                    <a href={menuUrl} target="_blank" rel="noopener noreferrer" className="text-accent underline">
+                      {menuUrl}
+                    </a>
+                  </p>
+                )}
+
+                <label className="grid min-w-0 gap-2 text-sm">
+                  <span className="text-muted">Текст скидочного предложения</span>
+                  <textarea
+                    value={discountInput}
+                    placeholder={ORDER_AHEAD_OFFER_PLACEHOLDER}
+                    maxLength={ORDER_AHEAD_OFFER_MAX_LENGTH}
+                    rows={3}
+                    onChange={(event) => setDiscountInput(normalizeOrderAheadDiscountInput(event.target.value))}
+                    className="panel-field min-h-[5.5rem] resize-y"
+                    aria-describedby="order-ahead-discount-hint"
+                  />
+                  <span id="order-ahead-discount-hint" className="text-[13px] leading-5 text-muted">
+                    Свободная формулировка. Пустое поле — без блока предложения на флаере.
+                    {discountInput.length > 0 ? ` ${discountInput.length} / ${ORDER_AHEAD_OFFER_MAX_LENGTH}` : ""}
+                  </span>
+                </label>
+
+                <div className="min-w-0">
+                  <p className="panel-eyebrow text-accent">Предпросмотр</p>
+                  <div className="mt-3 max-w-full overflow-hidden rounded-2xl border border-line bg-background p-3">
+                    <PreviewFrame width={ORDER_AHEAD_FLYER_WIDTH} height={ORDER_AHEAD_FLYER_HEIGHT}>
+                      <OrderAheadFlyerCanvas
+                        ref={orderAheadRef}
+                        appTitle={appTitle}
+                        appIconSrc={appIconSrc}
+                        qrDataUrl={qrDataUrl}
+                        discountLabel={discountLabel}
+                      />
+                    </PreviewFrame>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                  <button
+                    type="button"
+                    disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
+                    onClick={() => void exportOrderAheadPng()}
+                    className="panel-btn panel-btn-primary w-full sm:w-auto"
+                  >
+                    {busy === "ahead-png" ? "Готовим PNG…" : "Скачать флаер PNG"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
+                    onClick={() => void exportOrderAheadPdf()}
+                    className="panel-btn panel-btn-ghost w-full sm:w-auto"
+                  >
+                    {busy === "ahead-pdf" ? "Готовим PDF…" : "Скачать флаер PDF"}
+                  </button>
+                </div>
+
+                {notice ? (
+                  <p
+                    className={`text-sm ${notice.tone === "error" ? "panel-danger-text" : "text-accent"}`}
+                    role={notice.tone === "error" ? "alert" : "status"}
+                  >
+                    {notice.text}
+                  </p>
+                ) : null}
+              </div>
+
+              <OwnerMarketingReviewFlyers venueName={venueName} slug={slug} />
+            </div>
+          )}
         </div>
       ) : null}
     </section>
@@ -676,23 +717,14 @@ export function OwnerMarketingSection({
 }
 
 function asNonNegInt(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
-  return Math.max(0, Math.floor(value));
-}
-
-function subscribersNominative(count: number): string {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return "подписчик";
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "подписчика";
-  return "подписчиков";
-}
-
-function subscribersGenitive(count: number): string {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return "подписчика";
-  return "подписчиков";
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.max(0, Math.floor(value));
+  }
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return Math.max(0, Math.floor(parsed));
+  }
+  return 0;
 }
 
 function formatNextAvailableAt(value: string | null | undefined): string {

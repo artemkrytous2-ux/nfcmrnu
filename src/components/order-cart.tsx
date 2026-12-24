@@ -54,7 +54,10 @@ import {
   isStandaloneDisplayMode,
   subscribeGuestOrderPush,
 } from "@/lib/guest-order-push-client";
-import { subscribeGuestVenueMarketingPush } from "@/lib/guest-venue-push-client";
+import {
+  isGuestVenueMarketingOptedIn,
+  subscribeGuestVenueMarketingPush,
+} from "@/lib/guest-venue-push-client";
 
 const STATUS_POLL_MS = 4000;
 
@@ -152,6 +155,9 @@ export function OrderCart({
   const [vapidPublicKey, setVapidPublicKey] = useState<string | null>(null);
   const [pushPending, setPushPending] = useState(false);
   const [pushSubscribed, setPushSubscribed] = useState(false);
+  /** Marketing/discount consent — never inferred from browser permission or order-ready bind. */
+  const [marketingSubscribed, setMarketingSubscribed] = useState(false);
+  const [marketingConsentSlug, setMarketingConsentSlug] = useState<string | null>(null);
   const [pushError, setPushError] = useState("");
   /** Soft notice if marketing audience register failed after order-ready OK. */
   const [marketingPushNotice, setMarketingPushNotice] = useState("");
@@ -175,6 +181,13 @@ export function OrderCart({
   const pushSilentBindOrderIdRef = useRef<string | null>(null);
   /** Prevents duplicate marketing upsert for the same push-target order. */
   const marketingRegisterOrderIdRef = useRef<string | null>(null);
+  /** Last order id whose marketing upsert failed — blocks retry loops. */
+  const marketingFailedOrderIdRef = useRef<string | null>(null);
+
+  if (typeof window !== "undefined" && marketingConsentSlug !== slug) {
+    setMarketingConsentSlug(slug);
+    setMarketingSubscribed(isGuestVenueMarketingOptedIn(slug));
+  }
 
   if (paymentOptionsSeed !== venuePaymentSeed) {
     setPaymentOptionsSeed(venuePaymentSeed);
@@ -265,6 +278,9 @@ export function OrderCart({
       if (marketingRegisterOrderIdRef.current === orderId) {
         marketingRegisterOrderIdRef.current = null;
       }
+      if (marketingFailedOrderIdRef.current === orderId) {
+        marketingFailedOrderIdRef.current = null;
+      }
       if (pushDismissedOrderId === orderId) setPushDismissedOrderId(null);
       if (pushSilentAttemptedOrderId === orderId) setPushSilentAttemptedOrderId(null);
       setCopyNotice("");
@@ -291,6 +307,9 @@ export function OrderCart({
     setMarketingPushNotice("");
     if (marketingRegisterOrderIdRef.current !== marketingOrderKey) {
       marketingRegisterOrderIdRef.current = null;
+    }
+    if (marketingFailedOrderIdRef.current !== marketingOrderKey) {
+      marketingFailedOrderIdRef.current = null;
     }
   }
 
@@ -320,10 +339,36 @@ export function OrderCart({
     };
   }, [placedOrderId, placedStatus]);
 
-  // Permission already granted: bind quietly; retry later if save failed.
-  // After order-ready OK, also register marketing audience (same PushSubscription).
+  const registerMarketingAudience = useCallback(
+    async (orderId: string) => {
+      if (marketingRegisterOrderIdRef.current === orderId) return;
+      if (marketingFailedOrderIdRef.current === orderId) return;
+      marketingRegisterOrderIdRef.current = orderId;
+      const marketing = await subscribeGuestVenueMarketingPush({ slug });
+      if (marketing.ok) {
+        marketingFailedOrderIdRef.current = null;
+        setMarketingSubscribed(true);
+        setMarketingPushNotice("");
+        return;
+      }
+      if (marketingRegisterOrderIdRef.current === orderId) {
+        marketingRegisterOrderIdRef.current = null;
+      }
+      marketingFailedOrderIdRef.current = orderId;
+      setMarketingPushNotice(
+        marketing.message?.trim()
+          ? `Готовность заказа подключена. Акции: ${marketing.message.trim()}`
+          : "Готовность заказа подключена. Подключить акции не удалось — попробуйте позже.",
+      );
+    },
+    [slug],
+  );
+
+  // Permission already granted: bind order-ready quietly. Never treat this as discount consent.
+  // Do not depend on `pushTarget` object identity — status polling recreates it and
+  // used to cancel the in-flight bind after order-ready was already saved.
   useEffect(() => {
-    if (!pushTarget || !placedOrderId || !vapidPublicKey) return;
+    if (!placedOrderId || !vapidPublicKey) return;
     if (placedStatus === "done" || placedStatus === "issued" || placedStatus === "cancelled") return;
     if (!guestPushSupported()) return;
     if (pushSubscribed) return;
@@ -333,18 +378,19 @@ export function OrderCart({
     if (permission !== "granted") return;
     if (pushSilentBindOrderIdRef.current === placedOrderId) return;
 
-    let cancelled = false;
+    const target = placedOrdersRef.current.find((order) => order.orderId === placedOrderId);
+    if (!target) return;
+
     // Lock only for this in-flight attempt; clear on failure so late subscribe can retry.
     pushSilentBindOrderIdRef.current = placedOrderId;
 
     void subscribeGuestOrderPush({
       slug,
-      orderId: pushTarget.orderId,
-      idempotencyKey: pushTarget.idempotencyKey,
+      orderId: target.orderId,
+      idempotencyKey: target.idempotencyKey,
       vapidPublicKey,
       silentIfGranted: true,
-    }).then(async (result) => {
-      if (cancelled) return;
+    }).then((result) => {
       setPushSilentAttemptedOrderId(placedOrderId);
       if (!result.ok) {
         // Allow another silent attempt / compact banner CTA after a failed bind.
@@ -356,33 +402,12 @@ export function OrderCart({
 
       setPushSubscribed(true);
       setPushError("");
-
-      if (marketingRegisterOrderIdRef.current === placedOrderId) return;
-      marketingRegisterOrderIdRef.current = placedOrderId;
-      const marketing = await subscribeGuestVenueMarketingPush({ slug });
-      if (cancelled) return;
-      if (marketing.ok) {
-        setMarketingPushNotice("");
-        return;
+      // Refresh keys only if this device already confirmed discount consent earlier.
+      if (isGuestVenueMarketingOptedIn(slug)) {
+        void registerMarketingAudience(placedOrderId);
       }
-      setMarketingPushNotice(
-        marketing.message?.trim()
-          ? `Готовность заказа подключена. Акции: ${marketing.message.trim()}`
-          : "Готовность заказа подключена. Подключить акции не удалось — попробуйте позже.",
-      );
     });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    pushTarget,
-    placedOrderId,
-    placedStatus,
-    vapidPublicKey,
-    pushSubscribed,
-    slug,
-  ]);
+  }, [placedOrderId, placedStatus, vapidPublicKey, pushSubscribed, slug, registerMarketingAudience]);
 
   const pushPermission = getNotificationPermission();
   const pushPermissionDenied = pushPermission === "denied";
@@ -395,7 +420,7 @@ export function OrderCart({
   const pushSilentAttempted = Boolean(
     placedOrderId && pushSilentAttemptedOrderId === placedOrderId,
   );
-  // First-time prompt (default) or late subscribe after granted bind failed.
+  // First-time prompt, late retry after granted bind failed, or order-ready on without discount consent.
   const showPushSheet = Boolean(
     pushTarget &&
       pushTarget.status !== "done" &&
@@ -403,17 +428,19 @@ export function OrderCart({
       pushTarget.status !== "cancelled" &&
       guestPushSupported() &&
       vapidPublicKey &&
-      !pushSubscribed &&
       !pushDismissedForActiveOrder &&
-      (pushPermission === "default" ||
-        (pushPermission === "granted" && pushSilentAttempted)),
+      ((!pushSubscribed &&
+        (pushPermission === "default" ||
+          (pushPermission === "granted" && pushSilentAttempted))) ||
+        (pushSubscribed && !marketingSubscribed && pushPermission === "granted")),
   );
   const showPushSubscribed = Boolean(
     pushTarget &&
       pushTarget.status !== "done" &&
       pushTarget.status !== "issued" &&
       pushTarget.status !== "cancelled" &&
-      pushSubscribed,
+      pushSubscribed &&
+      marketingSubscribed,
   );
   const showPushDeniedHelp = Boolean(
     pushTarget &&
@@ -1401,7 +1428,7 @@ export function OrderCart({
                   id="guest-push-optin-title"
                   className="text-sm font-semibold leading-5 text-foreground break-words"
                 >
-                  Получать уведомления о готовности заказа и акциях
+                  Получать уведомления о готовности заказа и скидках
                 </h3>
                 {isLikelyIosDevice() ? (
                   <p className="mt-1 text-xs leading-4 text-muted break-words">
@@ -1428,6 +1455,11 @@ export function OrderCart({
                 {pushError}
               </p>
             ) : null}
+            {marketingPushNotice ? (
+              <p className="mt-2 text-xs leading-4 text-muted break-words" role="status">
+                {marketingPushNotice}
+              </p>
+            ) : null}
             <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
               <button
                 type="button"
@@ -1436,6 +1468,7 @@ export function OrderCart({
                   if (!vapidPublicKey || pushPending) return;
                   setPushError("");
                   setMarketingPushNotice("");
+                  marketingFailedOrderIdRef.current = null;
                   setPushPending(true);
                   void subscribeGuestOrderPush({
                     slug,
@@ -1458,18 +1491,9 @@ export function OrderCart({
                     // Order-ready succeeded — keep it even if marketing fails.
                     setPushSubscribed(true);
                     setPushError("");
-                    setPushDismissedOrderId(pushTarget.orderId);
-
-                    if (marketingRegisterOrderIdRef.current !== pushTarget.orderId) {
-                      marketingRegisterOrderIdRef.current = pushTarget.orderId;
-                      const marketing = await subscribeGuestVenueMarketingPush({ slug });
-                      if (!marketing.ok) {
-                        setMarketingPushNotice(
-                          marketing.message?.trim()
-                            ? `Готовность заказа подключена. Акции: ${marketing.message.trim()}`
-                            : "Готовность заказа подключена. Подключить акции не удалось — попробуйте позже.",
-                        );
-                      }
+                    await registerMarketingAudience(pushTarget.orderId);
+                    if (isGuestVenueMarketingOptedIn(slug)) {
+                      setPushDismissedOrderId(pushTarget.orderId);
                     }
 
                     setPushPending(false);

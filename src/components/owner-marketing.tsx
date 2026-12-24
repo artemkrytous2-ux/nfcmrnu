@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -12,6 +13,7 @@ import { ChevronDown } from "lucide-react";
 import { menuPhotoUrl } from "@/lib/photos";
 import { type MarketingQrAssets } from "@/lib/marketing-qr";
 import { venueMarketingFileStem, venuePublicMenuUrl } from "@/lib/venue-public-url";
+import { getSupabase } from "@/lib/supabase";
 import { OwnerMarketingReviewFlyers } from "@/components/owner-marketing-review-flyers";
 import {
   ORDER_AHEAD_FLYER_HEIGHT,
@@ -24,6 +26,15 @@ import {
 } from "@/components/owner-marketing-order-ahead-flyer";
 
 const DEFAULT_PWA_ICON = "/icons/icon-512.png";
+const VENUE_PUSH_BODY_MAX = 180;
+
+type VenuePushQuotaView = {
+  activeRecipients: number;
+  used: number;
+  remaining: number;
+  limit: number;
+  nextAvailableAt: string | null;
+};
 
 type OwnerMarketingProps = {
   venueName: string;
@@ -172,6 +183,15 @@ export function OwnerMarketingSection({
   const [notice, setNotice] = useState<Notice | null>(null);
   const orderAheadRef = useRef<HTMLDivElement | null>(null);
 
+  const [pushQuota, setPushQuota] = useState<VenuePushQuotaView | null>(null);
+  const [pushQuotaLoading, setPushQuotaLoading] = useState(false);
+  const [pushQuotaError, setPushQuotaError] = useState("");
+  const [pushBody, setPushBody] = useState("");
+  const [pushSending, setPushSending] = useState(false);
+  const [pushNotice, setPushNotice] = useState<Notice | null>(null);
+  /** Reused on network/retry until a successful create is confirmed. */
+  const pushIdempotencyKeyRef = useRef<string | null>(null);
+
   const menuUrl = useMemo(() => {
     if (typeof window === "undefined") return "";
     if (!slug.trim() || !published) return "";
@@ -210,6 +230,195 @@ export function OwnerMarketingSection({
       cancelled = true;
     };
   }, [open, menuUrl]);
+
+  const refreshPushQuota = useCallback(async (): Promise<VenuePushQuotaView | null> => {
+    setPushQuotaLoading(true);
+    setPushQuotaError("");
+    try {
+      const { data } = await getSupabase().auth.getSession();
+      const token = data.session?.access_token;
+      if (!token) {
+        setPushQuota(null);
+        setPushQuotaError("Войдите снова, чтобы увидеть подписчиков.");
+        return null;
+      }
+      const response = await fetch("/api/owner/venue-push/quota", {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      const json = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!response.ok || !json || json.ok !== true) {
+        setPushQuota(null);
+        setPushQuotaError(
+          typeof json?.message === "string" && json.message.trim()
+            ? json.message.trim()
+            : "Не удалось загрузить статистику уведомлений.",
+        );
+        return null;
+      }
+      const next: VenuePushQuotaView = {
+        activeRecipients: asNonNegInt(json.activeRecipients),
+        used: asNonNegInt(json.used),
+        remaining: asNonNegInt(json.remaining),
+        limit: asNonNegInt(json.limit) || 3,
+        nextAvailableAt:
+          typeof json.nextAvailableAt === "string" ? json.nextAvailableAt : null,
+      };
+      setPushQuota(next);
+      return next;
+    } catch {
+      setPushQuota(null);
+      setPushQuotaError("Не удалось загрузить статистику уведомлений.");
+      return null;
+    } finally {
+      setPushQuotaLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (!cancelled) void refreshPushQuota();
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, refreshPushQuota]);
+
+  const sendVenuePushCampaign = async () => {
+    if (pushSending) return;
+    const text = pushBody.trim();
+    if (!text || text.length > VENUE_PUSH_BODY_MAX) {
+      setPushNotice({
+        tone: "error",
+        text: `Текст уведомления: от 1 до ${VENUE_PUSH_BODY_MAX} символов.`,
+      });
+      return;
+    }
+    if (!pushQuota || pushQuota.activeRecipients < 1) {
+      setPushNotice({
+        tone: "error",
+        text: "Пока нет подписчиков на уведомления этого заведения.",
+      });
+      return;
+    }
+    if (pushQuota.remaining < 1) {
+      setPushNotice({
+        tone: "error",
+        text: formatRateLimitedMessage(pushQuota.nextAvailableAt),
+      });
+      return;
+    }
+
+    if (!pushIdempotencyKeyRef.current) {
+      pushIdempotencyKeyRef.current =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `push-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+    const idempotencyKey = pushIdempotencyKeyRef.current;
+
+    setPushSending(true);
+    setPushNotice(null);
+    try {
+      const { data } = await getSupabase().auth.getSession();
+      const token = data.session?.access_token;
+      if (!token) {
+        setPushNotice({ tone: "error", text: "Войдите снова и повторите отправку." });
+        return;
+      }
+
+      const response = await fetch("/api/owner/venue-push/campaigns", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ body: text, idempotencyKey }),
+        cache: "no-store",
+      });
+      const json = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+
+      if (!response.ok || !json || json.ok !== true) {
+        const status = typeof json?.status === "string" ? json.status : "";
+        const apiMessage =
+          typeof json?.message === "string" && json.message.trim() ? json.message.trim() : "";
+        if (status === "rate_limited") {
+          const refreshed = await refreshPushQuota();
+          setPushNotice({
+            tone: "error",
+            text: formatRateLimitedMessage(
+              refreshed?.nextAvailableAt ?? pushQuota.nextAvailableAt,
+              apiMessage || undefined,
+            ),
+          });
+          // Confirmed server reject — next attempt is a new campaign.
+          pushIdempotencyKeyRef.current = null;
+          return;
+        }
+        if (status === "no_recipients") {
+          await refreshPushQuota();
+          setPushNotice({
+            tone: "error",
+            text: "Пока нет подписчиков на уведомления этого заведения.",
+          });
+          pushIdempotencyKeyRef.current = null;
+          return;
+        }
+        // Network / 5xx: keep idempotency key for safe retry of the same campaign.
+        if (response.status >= 500 || response.status === 0) {
+          setPushNotice({
+            tone: "error",
+            text: apiMessage || "Сеть недоступна. Повторите отправку — тот же запрос не создаст дубликат.",
+          });
+          return;
+        }
+        setPushNotice({
+          tone: "error",
+          text: apiMessage || "Не удалось отправить уведомление.",
+        });
+        if (status === "invalid" || status === "forbidden" || status === "blocked" || status === "archived") {
+          pushIdempotencyKeyRef.current = null;
+        }
+        return;
+      }
+
+      pushIdempotencyKeyRef.current = null;
+      const recipients =
+        typeof json.recipientsTotal === "number" ? Math.max(0, Math.floor(json.recipientsTotal)) : 0;
+      const alreadyExists = json.alreadyExists === true;
+      setPushBody("");
+      setPushNotice({
+        tone: "success",
+        text: alreadyExists
+          ? "Рассылка уже была создана ранее — повтор не засчитан."
+          : recipients > 0
+            ? `Уведомление поставлено в очередь для ${recipients} ${subscribersGenitive(recipients)}.`
+            : "Уведомление поставлено в очередь.",
+      });
+      await refreshPushQuota();
+    } catch {
+      setPushNotice({
+        tone: "error",
+        text: "Сеть недоступна. Повторите отправку — тот же запрос не создаст дубликат.",
+      });
+    } finally {
+      setPushSending(false);
+    }
+  };
+
+  const pushBodyLen = pushBody.trim().length;
+  const pushCanSend = Boolean(
+    pushQuota &&
+      pushQuota.activeRecipients > 0 &&
+      pushQuota.remaining > 0 &&
+      pushBodyLen >= 1 &&
+      pushBodyLen <= VENUE_PUSH_BODY_MAX &&
+      !pushSending &&
+      !pushQuotaLoading,
+  );
 
   const exportOrderAheadPng = async () => {
     if (!orderAheadRef.current || !menuUrl || !qrDataUrl) {
@@ -275,6 +484,107 @@ export function OwnerMarketingSection({
       {open ? (
         <div className="panel-collapse-body min-w-0">
           <div className="grid min-w-0 gap-5">
+            <div className="min-w-0 border-b border-line pb-5">
+              <p className="panel-eyebrow text-accent">Уведомления для клиентов</p>
+              <p className="mt-2 text-sm leading-6 text-muted">
+                Короткое push-сообщение получат гости, которые включили уведомления этого заведения
+                (готовность заказа и акции). Не больше {pushQuota?.limit ?? 3} рассылок за 7 дней.
+              </p>
+
+              {pushQuotaLoading && !pushQuota ? (
+                <p className="mt-3 text-sm text-muted">Загружаем статистику…</p>
+              ) : null}
+              {pushQuotaError ? (
+                <p className="mt-3 text-sm panel-danger-text" role="alert">
+                  {pushQuotaError}
+                </p>
+              ) : null}
+
+              {pushQuota ? (
+                <ul className="mt-3 grid gap-1 text-sm leading-6 text-muted">
+                  <li>
+                    Подписчики:{" "}
+                    <span className="text-foreground">{pushQuota.activeRecipients}</span>
+                  </li>
+                  <li>
+                    Рассылки за 7 дней:{" "}
+                    <span className="text-foreground">
+                      {pushQuota.used} из {pushQuota.limit}
+                    </span>
+                    {pushQuota.remaining > 0 ? (
+                      <>
+                        {" "}
+                        · осталось{" "}
+                        <span className="text-foreground">{pushQuota.remaining}</span>
+                      </>
+                    ) : null}
+                  </li>
+                  {pushQuota.remaining < 1 ? (
+                    <li>
+                      Следующая рассылка:{" "}
+                      <span className="text-foreground">
+                        {formatNextAvailableAt(pushQuota.nextAvailableAt)}
+                      </span>
+                    </li>
+                  ) : null}
+                </ul>
+              ) : null}
+
+              <label className="mt-4 grid min-w-0 gap-2 text-sm">
+                <span className="text-muted">Текст акции</span>
+                <textarea
+                  value={pushBody}
+                  maxLength={VENUE_PUSH_BODY_MAX}
+                  rows={3}
+                  disabled={pushSending}
+                  onChange={(event) => setPushBody(event.target.value.slice(0, VENUE_PUSH_BODY_MAX))}
+                  className="panel-field min-h-[5.5rem] resize-y"
+                  aria-describedby="venue-push-body-hint"
+                  placeholder="Например: сегодня −20% на кофе до 18:00"
+                />
+                <span id="venue-push-body-hint" className="text-[13px] leading-5 text-muted">
+                  До {VENUE_PUSH_BODY_MAX} символов. {pushBody.length} / {VENUE_PUSH_BODY_MAX}
+                  {pushBody.length >= VENUE_PUSH_BODY_MAX
+                    ? " — достигнут лимит длины."
+                    : ""}
+                </span>
+              </label>
+
+              {pushQuota && pushQuota.activeRecipients < 1 ? (
+                <p className="mt-3 text-sm text-muted" role="status">
+                  Пока нет подписчиков — отправка недоступна. Гости подключают уведомления после
+                  заказа на странице меню.
+                </p>
+              ) : pushQuota && pushQuota.activeRecipients > 0 ? (
+                <p className="mt-3 text-sm text-muted" role="status">
+                  Получат уведомление: {pushQuota.activeRecipients}{" "}
+                  {subscribersNominative(pushQuota.activeRecipients)}.
+                </p>
+              ) : null}
+
+              <div className="mt-3">
+                <button
+                  type="button"
+                  disabled={!pushCanSend}
+                  onClick={() => void sendVenuePushCampaign()}
+                  className="panel-btn panel-btn-primary w-full sm:w-auto"
+                >
+                  {pushSending ? "Отправляем…" : "Отправить уведомление"}
+                </button>
+              </div>
+
+              {pushNotice ? (
+                <p
+                  className={`mt-3 text-sm ${
+                    pushNotice.tone === "error" ? "panel-danger-text" : "text-accent"
+                  }`}
+                  role={pushNotice.tone === "error" ? "alert" : "status"}
+                >
+                  {pushNotice.text}
+                </p>
+              ) : null}
+            </div>
+
             <div className="min-w-0">
               <p className="panel-eyebrow text-accent">Флаер «Заказывайте заранее!»</p>
               <p className="mt-2 text-sm leading-6 text-muted">
@@ -363,4 +673,51 @@ export function OwnerMarketingSection({
       ) : null}
     </section>
   );
+}
+
+function asNonNegInt(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  return Math.max(0, Math.floor(value));
+}
+
+function subscribersNominative(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return "подписчик";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "подписчика";
+  return "подписчиков";
+}
+
+function subscribersGenitive(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return "подписчика";
+  return "подписчиков";
+}
+
+function formatNextAvailableAt(value: string | null | undefined): string {
+  if (!value) return "после окончания текущего окна 7 дней";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "после окончания текущего окна 7 дней";
+  try {
+    return date.toLocaleString("ru-RU", {
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return date.toISOString();
+  }
+}
+
+function formatRateLimitedMessage(
+  nextAvailableAt: string | null | undefined,
+  apiMessage?: string,
+): string {
+  const when = formatNextAvailableAt(nextAvailableAt);
+  if (apiMessage && /лимит/i.test(apiMessage)) {
+    return `${apiMessage} Следующая отправка: ${when}.`;
+  }
+  return `Лимит: не больше 3 рассылок за 7 дней. Следующая отправка: ${when}.`;
 }

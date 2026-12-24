@@ -239,7 +239,7 @@ async function networkOrOffline(request) {
   }
 }
 
-/** Guest order ready — payload has no PII (fixed title/body + relative open URL). */
+/** Guest push: order-ready (default) or venue_marketing (typed payload). Plain text only. */
 self.addEventListener("push", (event) => {
   event.waitUntil(handlePushEvent(event));
 });
@@ -251,18 +251,36 @@ self.addEventListener("notificationclick", (event) => {
 });
 
 async function handlePushEvent(event) {
-  // Fixed Russian copy only — do not surface payload title/body (avoids injected labels).
-  const title = "ВАШ ЗАКАЗ ГОТОВ";
-  const body = "Можете забирать!";
+  // Default: order-ready — fixed RU copy (do not surface arbitrary payload title/body).
+  let title = "ВАШ ЗАКАЗ ГОТОВ";
+  let body = "Можете забирать!";
   let url = "/";
   let parsedJson = false;
+  let kind = "order-ready";
 
   if (event.data) {
     try {
       const payload = event.data.json();
       parsedJson = true;
-      if (payload && typeof payload === "object" && typeof payload.url === "string" && payload.url.trim()) {
-        url = sanitizeOpenPath(payload.url);
+      if (payload && typeof payload === "object") {
+        if (typeof payload.url === "string" && payload.url.trim()) {
+          url = sanitizeOpenPath(payload.url);
+        }
+
+        if (payload.type === "venue_marketing") {
+          kind = "venue_marketing";
+          title = sanitizeNotificationText(
+            firstString(payload.title, payload.venueName, payload.name),
+            80,
+            "NFCMENU",
+          );
+          body = sanitizeNotificationText(
+            firstString(payload.body, payload.text),
+            180,
+            "Специальное предложение",
+          );
+        }
+        // Missing / unknown / non-string type → keep order-ready title/body.
       }
     } catch {
       // Ignore non-JSON / text payloads for visible copy; URL stays default.
@@ -272,19 +290,51 @@ async function handlePushEvent(event) {
   // Safe diagnostics only — no payload body / full path query with secrets.
   console.info("[guest-push-sw]", {
     stage: "push.received",
+    kind,
     hasData: Boolean(event.data),
     parsedJson,
     openPathOk: url.startsWith("/m/"),
   });
 
-  // Tag includes order query so concurrent ready pushes for different orders stay separate.
+  const tag =
+    kind === "venue_marketing"
+      ? `nfcmenu-venue-marketing:${url}`
+      : `nfcmenu-order-ready:${url}`;
+
+  // Same options as before (no HTML); tag separates marketing from order-ready.
   await self.registration.showNotification(title, {
     body,
     data: { url },
     lang: "ru",
     renotify: false,
-    tag: `nfcmenu-order-ready:${url}`,
+    tag,
   });
+}
+
+/** First non-empty string among candidates (plain values only). */
+function firstString() {
+  for (let index = 0; index < arguments.length; index += 1) {
+    const value = arguments[index];
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return "";
+}
+
+/**
+ * Plain-text only for notification title/body — strip tags, control chars, harden length.
+ * Never interpret HTML or execute code from the payload.
+ */
+function sanitizeNotificationText(raw, maxLen, fallback) {
+  const limit = typeof maxLen === "number" && maxLen > 0 ? maxLen : 120;
+  const safeFallback =
+    typeof fallback === "string" && fallback.trim() ? fallback.trim() : "NFCMENU";
+  let text = typeof raw === "string" ? raw : "";
+  text = text.replace(/<[^>]*>/g, " ");
+  text = text.replace(/[\u0000-\u001F\u007F]/g, " ");
+  text = text.replace(/\s+/g, " ").trim();
+  if (!text) return safeFallback;
+  if (text.length > limit) text = text.slice(0, limit).trim();
+  return text || safeFallback;
 }
 
 function resolveNotificationUrl(notification) {

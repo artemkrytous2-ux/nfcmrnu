@@ -269,16 +269,16 @@ async function handlePushEvent(event) {
 
         if (payload.type === "venue_marketing") {
           kind = "venue_marketing";
+          // Old payload keeps venue name in title and promo in body. Chrome/PWA
+          // already shows the venue as the app signature, so use promo as title
+          // and leave body empty. Empty payload title is not used: old SW maps
+          // a missing title to "NFCMENU", and showNotification requires a string.
           title = sanitizeNotificationText(
-            firstString(payload.title, payload.venueName, payload.name),
-            80,
-            "NFCMENU",
-          );
-          body = sanitizeNotificationText(
-            firstString(payload.body, payload.text),
+            firstString(payload.body, payload.text, payload.title),
             180,
             "Специальное предложение",
           );
+          body = "";
         }
         // Missing / unknown / non-string type → keep order-ready title/body.
       }

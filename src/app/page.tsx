@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   ListChecks,
   ListOrdered,
+  Megaphone,
   MonitorSmartphone,
   Percent,
   QrCode,
@@ -33,7 +34,7 @@ const restaurantExample = {
   href: "/m/nfcmenu-demo",
 } as const;
 
-/** Ten infrastructure advantages — only features verified in product code. */
+/** Infrastructure advantages — only features verified in product code. */
 const advantages: {
   key: string;
   title: string;
@@ -69,6 +70,12 @@ const advantages: {
     title: "Push-уведомления клиентам",
     text: "Когда заказ готов, клиент получает уведомление на телефон — меньше очередей у стойки и звонков.",
     icon: Zap,
+  },
+  {
+    key: "guest-campaigns",
+    title: "PUSH-рассылки и возвращение клиентов",
+    text: "Отправляйте клиентам уведомления об акциях, скидках и специальных предложениях. Напоминайте о своём заведении, стимулируйте повторные заказы и увеличивайте продажи без дополнительных затрат на рекламу.",
+    icon: Megaphone,
   },
   {
     key: "staff-alerts",
@@ -146,11 +153,11 @@ export default function Home() {
         <main>
           <section>
             <div className="home-shell">
-              <h1 className="home-h1">Всё для приёма заказов — в одном сервисе</h1>
+              <h1 className="home-h1">Своё приложение, прямые заказы и больше повторных продаж</h1>
               <p className="home-lead">
-                Собственный сайт и приложение для клиентов, личный кабинет владельца и приложение кассира. Гости
-                открывают меню по QR-коду, NFC-метке или ссылке, оформляют заказы онлайн и отслеживают их статус.
-                Управляйте бизнесом, принимайте заказы и отправляйте уведомления в одном сервисе.
+                Принимайте заказы напрямую без комиссии NFCMENU, управляйте ими через приложение кассира и возвращайте
+                клиентов с помощью PUSH-рассылок об акциях и специальных предложениях. Всё в одном сервисе под вашим
+                брендом.
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 <Link href="/try" className="home-cta home-btn">

@@ -7,6 +7,7 @@ import {
   LazyOwnerMarketingSection,
   LazyOwnerMessages,
   LazyOwnerNotifications,
+  LazyOwnerTelegramMiniApp,
 } from "@/components/owner-admin-lazy";
 import { OwnerBillingBar, OwnerSubscriptionSection } from "@/components/owner-billing-bar";
 import {
@@ -1363,6 +1364,7 @@ function MenuEditor({
           pwaName={pwaName}
           pwaIconPath={pwaIcon}
         />
+        <LazyOwnerTelegramMiniApp />
         <OwnerPaymentSettingsSection
           saved={paymentSettingsSaved ?? defaultOwnerPaymentSettings()}
           storage={paymentSettingsStorage}

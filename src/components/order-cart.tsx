@@ -58,6 +58,10 @@ import {
   isGuestVenueMarketingOptedIn,
   subscribeGuestVenueMarketingPush,
 } from "@/lib/guest-venue-push-client";
+import {
+  readTelegramMiniAppFirstName,
+  readTelegramMiniAppInitData,
+} from "@/components/telegram-mini-app-boot";
 
 const STATUS_POLL_MS = 4000;
 
@@ -94,6 +98,7 @@ export function OrderCart({
   onQuantity,
   onClear,
   callHref = "",
+  surface = "site",
 }: {
   slug: string;
   dishes: Dish[];
@@ -102,7 +107,9 @@ export function OrderCart({
   onQuantity: (id: string, quantity: number) => void;
   onClear: () => void;
   callHref?: string;
+  surface?: "site" | "telegram";
 }) {
+  const telegramCheckout = surface === "telegram";
   const [pickup, setPickup] = useState<Pickup>("now");
   const [pickupTime, setPickupTime] = useState("");
   const [name, setName] = useState("");
@@ -202,6 +209,10 @@ export function OrderCart({
     if (stored) {
       if (!name.trim()) setName(stored.name);
       if (phoneDigits(phone).length < 11) setPhone(stored.phone);
+    }
+    if (telegramCheckout && !name.trim() && !(stored?.name ?? "").trim()) {
+      const telegramName = readTelegramMiniAppFirstName();
+      if (telegramName.length >= 2) setName(telegramName);
     }
   }
 
@@ -324,7 +335,7 @@ export function OrderCart({
       pushPrefetchOrderIdRef.current = null;
       return;
     }
-    if (!guestPushSupported()) return;
+    if (telegramCheckout || !guestPushSupported()) return;
 
     let cancelled = false;
     pushPrefetchOrderIdRef.current = placedOrderId;
@@ -337,7 +348,7 @@ export function OrderCart({
     return () => {
       cancelled = true;
     };
-  }, [placedOrderId, placedStatus]);
+  }, [placedOrderId, placedStatus, telegramCheckout]);
 
   const registerMarketingAudience = useCallback(
     async (orderId: string) => {
@@ -368,7 +379,7 @@ export function OrderCart({
   // Do not depend on `pushTarget` object identity — status polling recreates it and
   // used to cancel the in-flight bind after order-ready was already saved.
   useEffect(() => {
-    if (!placedOrderId || !vapidPublicKey) return;
+    if (telegramCheckout || !placedOrderId || !vapidPublicKey) return;
     if (placedStatus === "done" || placedStatus === "issued" || placedStatus === "cancelled") return;
     if (!guestPushSupported()) return;
     if (pushSubscribed) return;
@@ -407,7 +418,7 @@ export function OrderCart({
         void registerMarketingAudience(placedOrderId);
       }
     });
-  }, [placedOrderId, placedStatus, vapidPublicKey, pushSubscribed, slug, registerMarketingAudience]);
+  }, [placedOrderId, placedStatus, vapidPublicKey, pushSubscribed, slug, registerMarketingAudience, telegramCheckout]);
 
   const pushPermission = getNotificationPermission();
   const pushPermissionDenied = pushPermission === "denied";
@@ -422,7 +433,8 @@ export function OrderCart({
   );
   // First-time prompt, late retry after granted bind failed, or order-ready on without discount consent.
   const showPushSheet = Boolean(
-    pushTarget &&
+    !telegramCheckout &&
+      pushTarget &&
       pushTarget.status !== "done" &&
       pushTarget.status !== "issued" &&
       pushTarget.status !== "cancelled" &&
@@ -435,7 +447,8 @@ export function OrderCart({
         (pushSubscribed && !marketingSubscribed && pushPermission === "granted")),
   );
   const showPushSubscribed = Boolean(
-    pushTarget &&
+    !telegramCheckout &&
+      pushTarget &&
       pushTarget.status !== "done" &&
       pushTarget.status !== "issued" &&
       pushTarget.status !== "cancelled" &&
@@ -443,7 +456,8 @@ export function OrderCart({
       marketingSubscribed,
   );
   const showPushDeniedHelp = Boolean(
-    pushTarget &&
+    !telegramCheckout &&
+      pushTarget &&
       pushTarget.status !== "done" &&
       pushTarget.status !== "issued" &&
       pushTarget.status !== "cancelled" &&
@@ -452,7 +466,8 @@ export function OrderCart({
       !pushSubscribed,
   );
   const showPushIosInstallHint = Boolean(
-    pushTarget &&
+    !telegramCheckout &&
+      pushTarget &&
       pushTarget.status !== "done" &&
       pushTarget.status !== "issued" &&
       pushTarget.status !== "cancelled" &&
@@ -896,23 +911,35 @@ export function OrderCart({
     setWebsite("");
 
     try {
-      const response = await fetch(`/api/m/${encodeURIComponent(slug)}/orders`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          idempotencyKey: idempotencyKeyRef.current,
-          pickup,
-          pickupTime,
-          customerName: name,
-          customerPhone: phone,
-          comment,
-          paymentMethod: paymentMethods.length > 0 ? paymentMethod : null,
-          items: lines.map((line) => ({ productId: line.id, quantity: line.quantity })),
-          website: "",
-          formOpenedAt: formOpenedAtRef.current,
-          formOpenedSig: formOpenedSigRef.current,
-        }),
-      });
+      const telegramInitData = telegramCheckout ? readTelegramMiniAppInitData() : "";
+      if (telegramCheckout && !telegramInitData) {
+        setError("Откройте меню из Telegram, чтобы оформить заказ.");
+        return;
+      }
+
+      const response = await fetch(
+        telegramCheckout
+          ? `/api/tg/m/${encodeURIComponent(slug)}/orders`
+          : `/api/m/${encodeURIComponent(slug)}/orders`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            idempotencyKey: idempotencyKeyRef.current,
+            pickup,
+            pickupTime,
+            customerName: name,
+            customerPhone: phone,
+            comment,
+            paymentMethod: paymentMethods.length > 0 ? paymentMethod : null,
+            items: lines.map((line) => ({ productId: line.id, quantity: line.quantity })),
+            website: "",
+            formOpenedAt: formOpenedAtRef.current,
+            formOpenedSig: formOpenedSigRef.current,
+            ...(telegramCheckout ? { telegramInitData } : {}),
+          }),
+        },
+      );
 
       const payload = (await response.json().catch(() => null)) as
         | {

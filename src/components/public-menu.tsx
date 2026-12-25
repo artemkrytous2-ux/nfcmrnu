@@ -29,41 +29,68 @@ const VenueInstallPrompt = dynamic(
   { ssr: false },
 );
 
-export function PublicMenu({ slug, initial }: { slug: string; initial: PublicMenuData }) {
+export function PublicMenu({
+  slug,
+  initial,
+  surface = "site",
+}: {
+  slug: string;
+  initial: PublicMenuData;
+  /** Telegram Mini App reuses the menu and cart without PWA install. */
+  surface?: "site" | "telegram";
+}) {
   // Meaningful fallback so PPR/SSR HTML already contains the menu instead of a pulse shell.
   // useSearchParams() must stay inside Suspense; preview theme is optional.
   return (
-    <Suspense fallback={<PublicMenuView slug={slug} initial={initial} preview={null} />}>
-      <PublicMenuWithPreview slug={slug} initial={initial} />
+    <Suspense fallback={<PublicMenuView slug={slug} initial={initial} preview={null} surface={surface} />}>
+      <PublicMenuWithPreview slug={slug} initial={initial} surface={surface} />
     </Suspense>
   );
 }
 
-function PublicMenuWithPreview({ slug, initial }: { slug: string; initial: PublicMenuData }) {
+function PublicMenuWithPreview({
+  slug,
+  initial,
+  surface,
+}: {
+  slug: string;
+  initial: PublicMenuData;
+  surface: "site" | "telegram";
+}) {
   const preview = useSearchParams().get("theme");
-  return <PublicMenuView slug={slug} initial={initial} preview={preview} />;
+  return <PublicMenuView slug={slug} initial={initial} preview={preview} surface={surface} />;
 }
 
 function PublicMenuView({
   slug,
   initial,
   preview,
+  surface,
 }: {
   slug: string;
   initial: PublicMenuData;
   preview: string | null;
+  surface: "site" | "telegram";
 }) {
   const { menu, theme, kind, ready, unavailable, promptEnabled, loadError, loadErrorMessage, retry } =
     usePublicMenu(slug, initial);
   const shown = preview === null ? theme : menuTheme(preview);
+  const showInstall = surface === "site" && promptEnabled;
 
   return (
     <div className={`guest ${menuThemeClass(shown)} min-h-full`}>
-      {ready && menu && !unavailable && !loadError && promptEnabled ? (
+      {ready && menu && !unavailable && !loadError && showInstall ? (
         <VenueInstallPrompt slug={slug} enabled={promptEnabled} />
       ) : null}
       {!ready ? (
-        <MenuBoard menu={null} ready={false} cartScope={slug} showPoweredBy />
+        <MenuBoard
+          menu={null}
+          ready={false}
+          cartScope={surface === "telegram" ? `tg:${slug}` : slug}
+          showPoweredBy
+          allowOrders
+          surface={surface}
+        />
       ) : loadError ? (
         <div className="mx-auto w-full max-w-[440px] px-4 pt-16 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]">
           <p className="text-[22px] leading-none font-extrabold tracking-[-0.03em] uppercase">Нет соединения</p>
@@ -87,7 +114,14 @@ function PublicMenuView({
       ) : kind === "beauty" ? (
         <BeautySite menu={menu} />
       ) : (
-        <MenuBoard menu={menu} ready cartScope={slug} showPoweredBy />
+        <MenuBoard
+          menu={menu}
+          ready
+          cartScope={surface === "telegram" ? `tg:${slug}` : slug}
+          showPoweredBy
+          allowOrders
+          surface={surface}
+        />
       )}
     </div>
   );

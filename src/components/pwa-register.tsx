@@ -31,6 +31,7 @@ export function PwaRegister() {
     if (process.env.NODE_ENV !== "production") return;
     if (!("serviceWorker" in navigator)) return;
     if (isKassaAppPath(window.location.pathname)) return;
+    if (window.location.pathname === "/tg" || window.location.pathname.startsWith("/tg/")) return;
 
     let cancelled = false;
     let lastUpdateAt = 0;

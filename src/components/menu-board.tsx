@@ -17,12 +17,16 @@ export function MenuBoard({
   ready,
   cartScope,
   showPoweredBy = false,
+  allowOrders = true,
+  surface = "site",
 }: {
   menu: MenuState | null;
   ready: boolean;
   cartScope: string;
   /** Public guest menu only — never enable in demo/admin previews. */
   showPoweredBy?: boolean;
+  allowOrders?: boolean;
+  surface?: "site" | "telegram";
 }) {
   const cart = useCart(cartScope);
   const [categoryId, setCategoryId] = useState("");
@@ -90,7 +94,7 @@ export function MenuBoard({
     return dishes.some((dish) => dish.id === expandedDishId) ? expandedDishId : null;
   }, [expandedDishId, resolvedCategoryId, dishesByCategory]);
 
-  const ordersEnabled = menu?.venue.orderEnabled !== false;
+  const ordersEnabled = allowOrders && menu?.venue.orderEnabled !== false;
   const callHref =
     menu?.venue.callButtonEnabled === true ? venuePhoneHref(menu.venue.orderPhone) : "";
   const showCall = Boolean(callHref);
@@ -236,13 +240,14 @@ export function MenuBoard({
 
       {ready && menu && ordersEnabled ? (
         <OrderCart
-          slug={cartScope}
+          slug={slugFromCartScope(cartScope)}
           dishes={menu.dishes}
           venue={menu.venue}
           quantities={cart.quantities}
           onQuantity={cart.setQuantity}
           onClear={cart.clear}
           callHref={showCall ? callHref : ""}
+          surface={surface}
         />
       ) : null}
 
@@ -260,6 +265,10 @@ export function MenuBoard({
       {showPoweredBy ? <PublicMenuPoweredBy /> : null}
     </div>
   );
+}
+
+function slugFromCartScope(cartScope: string) {
+  return cartScope.startsWith("tg:") ? cartScope.slice(3) : cartScope;
 }
 
 function DishCard({

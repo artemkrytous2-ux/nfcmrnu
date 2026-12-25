@@ -32,6 +32,17 @@ const OwnerMessages = dynamic(
   },
 );
 
+const OwnerTelegramMiniApp = dynamic(
+  () =>
+    import("@/components/owner-telegram-mini-app").then((mod) => ({
+      default: mod.OwnerTelegramMiniApp,
+    })),
+  {
+    ssr: false,
+    loading: () => <div className={sectionLoadingClass} aria-hidden="true" />,
+  },
+);
+
 const OwnerNotifications = dynamic(
   () =>
     import("@/components/owner-notifications").then((mod) => ({
@@ -77,6 +88,28 @@ export function LazyOwnerMarketingSection(props: MarketingProps) {
   }
 
   return <OwnerMarketingSection {...props} defaultOpen />;
+}
+
+export function LazyOwnerTelegramMiniApp() {
+  const [armed, setArmed] = useState(false);
+
+  if (!armed) {
+    return (
+      <section className="panel-card panel-card-flush mt-6">
+        <button
+          type="button"
+          aria-expanded={false}
+          onClick={() => setArmed(true)}
+          className="panel-collapse-trigger"
+        >
+          <span className="panel-section-title">Telegram-приложение</span>
+          <ChevronDown className="size-5 shrink-0 text-muted" />
+        </button>
+      </section>
+    );
+  }
+
+  return <OwnerTelegramMiniApp startExpanded />;
 }
 
 /** Loads messages chunk on first expand (or if the user left it expanded). */

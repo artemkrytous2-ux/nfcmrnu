@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "crypto";
+import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   cashierAcceptOrder,
@@ -26,6 +27,7 @@ import {
 } from "@/lib/telegram-order-keyboards";
 import { notifyGuestOrderReady } from "@/lib/guest-order-push";
 import { logGuestPush, shortId } from "@/lib/guest-push-log";
+import { notifyVenueTelegramGuestOrderReady } from "@/lib/venue-telegram-order-ready";
 
 const START_RE = new RegExp(`^/start(?:@${TELEGRAM_LINK_BOT})?(?:\\s+(\\S+))?\\s*$`);
 
@@ -243,6 +245,11 @@ async function handleCashierCallback(admin: SupabaseClient, callback: CallbackQu
         { orderId: shortId(result.orderId), replay: result.replay },
         error,
       );
+    });
+    after(() => {
+      void notifyVenueTelegramGuestOrderReady(result.orderId).catch(() => {
+        // Telegram гостю не должен влиять на ответ staff-бота.
+      });
     });
   }
 }

@@ -261,11 +261,13 @@ export async function connectOwnerVenueTelegramBot(input: {
     };
   }
 
+  const profile = await applyVenueAppProfile(input.admin, input.businessId, token);
+
   return {
     ok: true as const,
     bot: {
       connected: true,
-      name: name || username,
+      name: (profile.nameApplied && profile.name) || name || username,
       username,
       botLink: venueBotLink(username),
       menuUrl,
@@ -337,6 +339,57 @@ export async function handleVenueTelegramWebhook(request: Request) {
     // Guest still gets HTTP 200. Do not log the token or the update.
   }
   return true;
+}
+
+/**
+ * Сообщение гостю через бота его заведения.
+ * Токен берётся только у active-бота этого business_id.
+ */
+export async function sendVenueGuestTelegramText(input: {
+  admin: SupabaseClient;
+  businessId: string;
+  chatId: string;
+  text: string;
+}): Promise<boolean> {
+  const businessId = input.businessId.trim();
+  const chatId = input.chatId.trim();
+  const text = input.text;
+  if (!businessId || !/^[0-9]{1,20}$/.test(chatId) || !text) return false;
+
+  const { data, error } = await input.admin
+    .from("venue_telegram_bots")
+    .select("token_ciphertext, token_key_version, status")
+    .eq("business_id", businessId)
+    .eq("status", "active")
+    .maybeSingle();
+  if (error || !data || typeof data.token_ciphertext !== "string" || !data.token_ciphertext) {
+    return false;
+  }
+
+  try {
+    const token = decryptVenueBotToken(
+      data.token_ciphertext,
+      businessId,
+      typeof data.token_key_version === "number" ? data.token_key_version : 1,
+    );
+    const sent = await telegramCall(token, "sendMessage", {
+      chat_id: chatId,
+      text,
+      disable_web_page_preview: true,
+    });
+    return sent.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function applyVenueAppProfile(admin: SupabaseClient, businessId: string, token: string) {
+  try {
+    const { syncVenueTelegramBotProfile } = await import("@/lib/venue-telegram-bot-profile");
+    return await syncVenueTelegramBotProfile({ admin, businessId, token });
+  } catch {
+    return { nameApplied: false, photoApplied: false, name: "" };
+  }
 }
 
 async function releaseTelegram(row: BotRow, businessId: string) {

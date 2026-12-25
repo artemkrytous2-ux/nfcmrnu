@@ -17,6 +17,7 @@ import { formatPhone, phoneDigits } from "@/lib/order";
 import { isOwnedPhotoPath, MAX_MENU_PHOTO_BYTES, MENU_PHOTOS_BUCKET, photoObjectPath } from "@/lib/photos";
 import { isMissingPwaColumn, pwaNameFromValue, readSquareIconBlob, reportPwaIconError, storedPwaName } from "@/lib/pwa-settings";
 import { ownerWriteOk } from "@/lib/notify-public-menu-changed";
+import { notifyVenueTelegramBotProfileChanged } from "@/lib/notify-venue-telegram-bot-profile";
 import { getSupabase } from "@/lib/supabase";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
@@ -306,6 +307,7 @@ export function useOwnerMenu(businessId: string) {
         : current,
     );
 
+    notifyVenueTelegramBotProfileChanged();
     return ownerWriteOk();
   };
 
@@ -946,6 +948,7 @@ export function useOwnerMenu(businessId: string) {
       return { ok: false as const, message: "Не удалось сохранить название приложения." };
     }
     setPwaName(savedName);
+    notifyVenueTelegramBotProfileChanged();
     return ownerWriteOk();
   };
 
@@ -1017,6 +1020,7 @@ export function useOwnerMenu(businessId: string) {
       await owned.supabase.storage.from(MENU_PHOTOS_BUCKET).remove([previous]);
     }
     setStoredPwaIcon(path);
+    notifyVenueTelegramBotProfileChanged();
     return ownerWriteOk({ path });
   };
 
@@ -1056,6 +1060,7 @@ export function useOwnerMenu(businessId: string) {
       return { ok: false as const, message: "Не удалось удалить иконку." };
     }
     setStoredPwaIcon("");
+    notifyVenueTelegramBotProfileChanged();
     return ownerWriteOk();
   };
 

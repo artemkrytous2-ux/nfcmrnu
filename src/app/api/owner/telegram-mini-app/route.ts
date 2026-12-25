@@ -6,6 +6,7 @@ import {
   disconnectOwnerVenueTelegramBot,
   readOwnerVenueTelegramBot,
 } from "@/lib/venue-telegram-bot";
+import { syncVenueTelegramBotProfile } from "@/lib/venue-telegram-bot-profile";
 
 type Body = {
   action?: unknown;
@@ -62,6 +63,11 @@ export async function POST(request: Request) {
       { ok: false, message: "Подключение пока недоступно. Повторите попытку позже.", retry: true },
       { status: 503 },
     );
+  }
+
+  if (body.action === "sync-profile") {
+    await syncVenueTelegramBotProfile({ admin, businessId: business.id });
+    return Response.json({ ok: true });
   }
 
   if (body.action === "disconnect") {

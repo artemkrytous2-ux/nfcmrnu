@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import {
   availableActionsForStatus,
   isKassaOrderAction,
@@ -6,6 +7,7 @@ import {
 } from "@/lib/kassa-orders-server";
 import { notifyGuestOrderReady } from "@/lib/guest-order-push";
 import { logGuestPush, shortId } from "@/lib/guest-push-log";
+import { notifyVenueTelegramGuestOrderReady } from "@/lib/venue-telegram-order-ready";
 
 type RouteContext = {
   params: Promise<{ orderId: string }>;
@@ -93,6 +95,11 @@ export async function POST(request: Request, context: RouteContext) {
         { orderId: shortId(result.orderId), replay: result.replay },
         error,
       );
+    });
+    after(() => {
+      void notifyVenueTelegramGuestOrderReady(result.orderId).catch(() => {
+        // Telegram гостю не должен влиять на ответ кассиру.
+      });
     });
   }
 

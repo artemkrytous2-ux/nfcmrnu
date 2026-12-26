@@ -315,44 +315,45 @@ export default function Home() {
             <div className="home-shell">
               <h2 className="home-h2">Тарифы</h2>
               <div className="home-section-gap home-grid-2 items-stretch">
-                <article className="home-card flex flex-col">
+                <article className="home-card flex h-full min-w-0 flex-col">
                   <h3 className="home-label">Ежемесячный</h3>
                   <p className="home-price mt-6">990 ₽</p>
                   <p className="home-body mt-3">в месяц</p>
-                  <HomePurchaseButton offerCode="month_990" className="home-cta home-btn mt-auto pt-8">
+                  <ul className="mt-8 min-w-0 flex-1 space-y-3.5 border-t border-line pt-8 text-[15px] leading-6">
+                    {HOME_TARIFF_INCLUDED.map((benefit) => (
+                      <li key={benefit} className="flex gap-3">
+                        <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                        <span className="min-w-0 break-words">{benefit}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <HomePurchaseButton offerCode="month_990" className="home-cta home-btn mt-auto w-full pt-8 sm:w-auto">
                     Подключить
                   </HomePurchaseButton>
                 </article>
 
-                <article className="home-card-accent relative flex flex-col ring-1 ring-accent/30">
-                  <div className="flex items-center justify-between gap-3">
-                    <h3 className="home-label">На 6 месяцев</h3>
-                    <p className="rounded-full bg-accent/15 px-2.5 py-1 text-[11px] font-semibold tracking-[0.06em] text-accent uppercase">
+                <article className="home-card-accent flex h-full min-w-0 flex-col">
+                  <div className="flex min-w-0 items-center justify-between gap-3">
+                    <h3 className="home-label min-w-0">На 6 месяцев</h3>
+                    <p className="shrink-0 rounded-full bg-accent/15 px-2.5 py-1 text-[11px] font-semibold tracking-[0.06em] text-accent uppercase">
                       Выгодно
                     </p>
                   </div>
                   <p className="home-price mt-6">4 490 ₽</p>
                   <p className="home-body mt-3">за 6 месяцев</p>
-                  <p className="mt-4 rounded-2xl border border-accent/35 bg-accent/10 px-3.5 py-3 text-[14px] leading-5 font-semibold text-accent">
-                    Экономия 1 450 ₽ — полтора месяца бесплатно
-                  </p>
-                  <HomePurchaseButton offerCode="months6_4490" className="home-cta home-btn mt-auto pt-8">
+                  <p className="mt-2 text-[14px] leading-5 font-medium text-accent">Экономия 1 450 ₽</p>
+                  <ul className="mt-8 min-w-0 flex-1 space-y-3.5 border-t border-line/80 pt-8 text-[15px] leading-6">
+                    {HOME_TARIFF_INCLUDED.map((benefit) => (
+                      <li key={benefit} className="flex gap-3">
+                        <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                        <span className="min-w-0 break-words">{benefit}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <HomePurchaseButton offerCode="months6_4490" className="home-cta home-btn mt-auto w-full pt-8 sm:w-auto">
                     Подключить
                   </HomePurchaseButton>
                 </article>
-              </div>
-
-              <div className="home-section-gap home-card">
-                <h3 className="home-h3">Всё включено</h3>
-                <p className="home-body mt-2">Одинаковый набор возможностей в обоих тарифах — отличаются только срок и оплата.</p>
-                <ul className="mt-6 grid gap-3.5 text-[15px] leading-6 sm:grid-cols-2">
-                  {HOME_TARIFF_INCLUDED.map((benefit) => (
-                    <li key={benefit} className="flex gap-3">
-                      <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                      <span>{benefit}</span>
-                    </li>
-                  ))}
-                </ul>
               </div>
             </div>
           </section>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import { ChevronDown } from "lucide-react";
 
 export type HomeFaqItem = {
   question: string;
@@ -29,9 +30,8 @@ export function HomeFaq({ items }: { items: readonly HomeFaqItem[] }) {
                 onClick={() => setOpenIndex(open ? null : index)}
               >
                 <span className="home-faq-question">{item.question}</span>
-                <span className={`home-faq-icon${open ? " is-open" : ""}`} aria-hidden="true">
-                  <span className="home-faq-icon-bar home-faq-icon-bar-h" />
-                  <span className="home-faq-icon-bar home-faq-icon-bar-v" />
+                <span className={`home-faq-chevron${open ? " is-open" : ""}`} aria-hidden="true">
+                  <ChevronDown className="size-5" strokeWidth={1.75} />
                 </span>
               </button>
             </h3>

@@ -16,10 +16,20 @@ import {
 } from "lucide-react";
 import { HomeFaq } from "@/components/home-faq";
 import { HomePurchaseButton, HomePurchaseLeadsProvider } from "@/components/home-purchase-leads";
-import { MONTH_PLAN_BENEFITS } from "@/lib/activation-plans";
 
-/** Homepage-only gift line for the 6-month tariff card (marketing copy). */
-const SIX_MONTH_HOME_GIFTS = ["Собственный домен в подарок"] as const;
+/**
+ * Shared tariff inclusions for both homepage plans (differ only by period/price).
+ * Verified against product: public menu/PWA, QR, guest orders + Mini App,
+ * kassa + staff Telegram, ready/marketing push, owner cabinet.
+ */
+const HOME_TARIFF_INCLUDED = [
+  "Сайт и приложение под брендом заведения",
+  "Электронное меню и QR-коды",
+  "Приём заказов через сайт, приложение и Telegram Mini App",
+  "Приложение кассира и приём заказов в Telegram",
+  "Push-уведомления о готовности заказов и акциях",
+  "Личный кабинет и управление заведением",
+] as const;
 
 export const metadata: Metadata = {
   title: "NFCMENU — приём и обработка заказов в одном сервисе",
@@ -27,12 +37,24 @@ export const metadata: Metadata = {
     "Собственный сайт и приложение для клиентов, кабинет владельца, приложение кассира, приём заказов, трекер статуса и уведомления — в одном сервисе.",
 };
 
-const restaurantExample = {
-  key: "cafe-restaurant",
-  title: "Кафе и рестораны",
-  text: "Реальное меню с категориями, фотографиями и ценами. Откройте пример, чтобы оформить заказ в клиентском интерфейсе.",
-  href: "/m/nfcmenu-demo",
-} as const;
+const restaurantExamples = [
+  {
+    key: "site-app",
+    title: "Сайт и приложение",
+    text: "Реальное меню с категориями, фотографиями и ценами. Откройте пример в браузере — как гости видят страницу и приложение заведения.",
+    href: "/m/nfcmenu-demo",
+    cta: "Посмотреть сайт / приложение",
+    external: false,
+  },
+  {
+    key: "telegram-mini-app",
+    title: "Telegram Mini App",
+    text: "Тот же пример заведения в Telegram: меню и оформление заказа через бота Mini App.",
+    href: "https://t.me/testo_tomato_bot",
+    cta: "Посмотреть в Telegram",
+    external: true,
+  },
+] as const;
 
 /** Capabilities — only features verified in product code. */
 const advantages: {
@@ -147,25 +169,25 @@ const homeFaqItems = [
 
 const howItWorks = [
   {
-    step: "01",
+    step: "Шаг 1",
     title: "Зарегистрируйте заведение",
     text: "Создайте личный кабинет и получите 14 дней бесплатного доступа к NFCMENU.",
     icon: UserPlus,
   },
   {
-    step: "02",
+    step: "Шаг 2",
     title: "Настройте под свой бренд",
     text: "Добавьте логотип, фотографии, меню, цены и оформление через кабинет владельца.",
     icon: Palette,
   },
   {
-    step: "03",
+    step: "Шаг 3",
     title: "Разместите QR-код",
     text: "Разместите QR-код на столах, у кассы или на рекламных материалах. Гости смогут открыть меню и оформить заказ со своего телефона.",
     icon: QrCode,
   },
   {
-    step: "04",
+    step: "Шаг 4",
     title: "Принимайте заказы и возвращайте гостей",
     text: "Принимайте заказы через кассу, уведомляйте гостей о готовности и отправляйте специальные предложения подписанным клиентам.",
     icon: ShoppingBag,
@@ -177,11 +199,11 @@ export default function Home() {
     <HomePurchaseLeadsProvider>
       <div id="top" className="home flex min-h-full flex-1 flex-col bg-background text-foreground">
         <header className="sticky top-0 z-20 border-b border-line bg-background/90 backdrop-blur-md">
-          <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-5 py-3 sm:px-8">
-            <Link href="/" className="shrink-0 text-[15px] font-extrabold tracking-[0.04em] text-accent uppercase">
+          <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-4 py-2.5 sm:gap-4 sm:px-8 sm:py-3">
+            <Link href="/" className="shrink-0 text-[14px] font-extrabold tracking-[0.04em] text-accent uppercase sm:text-[15px]">
               NFCMENU
             </Link>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <Link href="/admin" className="home-btn-sm home-btn-ghost">
                 Войти
               </Link>
@@ -200,12 +222,9 @@ export default function Home() {
                 Собственное приложение для вашего заведения. Принимайте заказы заранее, уведомляйте о готовности и
                 возвращайте гостей акциями — без комиссий с заказов.
               </p>
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+              <div className="mt-6 flex flex-col gap-3 sm:mt-8 sm:flex-row sm:flex-wrap">
                 <Link href="/try" className="home-cta home-btn">
                   Попробовать 14 дней бесплатно
-                </Link>
-                <Link href={restaurantExample.href} className="home-btn home-btn-ghost">
-                  Посмотреть демо
                 </Link>
               </div>
             </div>
@@ -214,13 +233,28 @@ export default function Home() {
           <section id="examples" className="scroll-mt-20 border-t border-line">
             <div className="home-shell">
               <h2 className="home-h2">Пример</h2>
-              <article className="home-section-gap home-card max-w-xl">
-                <h3 className="home-h3">{restaurantExample.title}</h3>
-                <p className="home-body mt-3">{restaurantExample.text}</p>
-                <Link href={restaurantExample.href} className="home-btn home-btn-ghost mt-6">
-                  Открыть пример
-                </Link>
-              </article>
+              <div className="home-section-gap home-grid-2">
+                {restaurantExamples.map((example) => (
+                  <article key={example.key} className="home-card flex flex-col">
+                    <h3 className="home-h3">{example.title}</h3>
+                    <p className="home-body mt-3 flex-1">{example.text}</p>
+                    {example.external ? (
+                      <a
+                        href={example.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="home-btn home-btn-ghost mt-6 w-full sm:w-auto"
+                      >
+                        {example.cta}
+                      </a>
+                    ) : (
+                      <Link href={example.href} className="home-btn home-btn-ghost mt-6 w-full sm:w-auto">
+                        {example.cta}
+                      </Link>
+                    )}
+                  </article>
+                ))}
+              </div>
             </div>
           </section>
 
@@ -274,11 +308,6 @@ export default function Home() {
                   );
                 })}
               </ol>
-              <div className="mt-8">
-                <Link href="/try" className="home-cta home-btn">
-                  Попробовать 14 дней бесплатно
-                </Link>
-              </div>
             </div>
           </section>
 
@@ -290,15 +319,7 @@ export default function Home() {
                   <h3 className="home-label">Ежемесячный</h3>
                   <p className="home-price mt-6">990 ₽</p>
                   <p className="home-body mt-3">в месяц</p>
-                  <ul className="mt-8 space-y-3.5 border-t border-line pt-8 text-[15px] leading-6">
-                    {MONTH_PLAN_BENEFITS.map((benefit) => (
-                      <li key={benefit} className="flex gap-3">
-                        <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                        <span>{benefit}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <HomePurchaseButton offerCode="month_990" className="home-cta home-btn mt-8">
+                  <HomePurchaseButton offerCode="month_990" className="home-cta home-btn mt-auto pt-8">
                     Подключить
                   </HomePurchaseButton>
                 </article>
@@ -315,29 +336,23 @@ export default function Home() {
                   <p className="mt-4 rounded-2xl border border-accent/35 bg-accent/10 px-3.5 py-3 text-[14px] leading-5 font-semibold text-accent">
                     Экономия 1 450 ₽ — полтора месяца бесплатно
                   </p>
-                  <ul className="mt-8 space-y-3.5 border-t border-line/80 pt-8 text-[15px] leading-6">
-                    {MONTH_PLAN_BENEFITS.map((benefit) => (
-                      <li key={benefit} className="flex gap-3">
-                        <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                        <span>{benefit}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="mt-6 rounded-2xl border border-accent/45 bg-background/70 px-4 py-4">
-                    <p className="home-label text-accent">В подарок</p>
-                    <ul className="mt-3 space-y-2.5 text-[15px] leading-6">
-                      {SIX_MONTH_HOME_GIFTS.map((benefit) => (
-                        <li key={benefit} className="flex gap-3 font-medium">
-                          <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                          <span>{benefit}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                  <HomePurchaseButton offerCode="months6_4490" className="home-cta home-btn mt-8">
+                  <HomePurchaseButton offerCode="months6_4490" className="home-cta home-btn mt-auto pt-8">
                     Подключить
                   </HomePurchaseButton>
                 </article>
+              </div>
+
+              <div className="home-section-gap home-card">
+                <h3 className="home-h3">Всё включено</h3>
+                <p className="home-body mt-2">Одинаковый набор возможностей в обоих тарифах — отличаются только срок и оплата.</p>
+                <ul className="mt-6 grid gap-3.5 text-[15px] leading-6 sm:grid-cols-2">
+                  {HOME_TARIFF_INCLUDED.map((benefit) => (
+                    <li key={benefit} className="flex gap-3">
+                      <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                      <span>{benefit}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
             </div>
           </section>
@@ -431,7 +446,7 @@ export default function Home() {
         </main>
 
         <footer className="border-t border-line">
-          <div className="mx-auto flex w-full max-w-6xl px-5 py-8 text-sm text-muted sm:px-8">
+          <div className="mx-auto flex w-full max-w-6xl px-4 py-6 text-sm text-muted sm:px-8 sm:py-8">
             <p>NFCMENU</p>
           </div>
         </footer>

@@ -15,6 +15,7 @@ import { type MarketingQrAssets } from "@/lib/marketing-qr";
 import { venueMarketingFileStem, venuePublicMenuUrl } from "@/lib/venue-public-url";
 import { getSupabase } from "@/lib/supabase";
 import { OwnerMarketingReviewFlyers } from "@/components/owner-marketing-review-flyers";
+import { OwnerMarketingQrReveal } from "@/components/owner-marketing-qr-reveal";
 import {
   ORDER_AHEAD_FLYER_HEIGHT,
   ORDER_AHEAD_FLYER_WIDTH,
@@ -24,6 +25,7 @@ import {
   formatOrderAheadDiscountLabel,
   normalizeOrderAheadDiscountInput,
 } from "@/components/owner-marketing-order-ahead-flyer";
+import { panelTextareaClass } from "@/components/admin-ui";
 
 const DEFAULT_PWA_ICON = "/icons/icon-512.png";
 const VENUE_PUSH_BODY_MAX = 180;
@@ -585,14 +587,14 @@ export function OwnerMarketingSection({
                 ) : null}
 
                 <label className="mt-4 grid min-w-0 gap-2 text-sm">
-                  <span className="text-muted">Текст акции</span>
+                  <span className="font-medium text-foreground">Текст акции</span>
                   <textarea
                     value={pushBody}
                     maxLength={VENUE_PUSH_BODY_MAX}
-                    rows={3}
+                    rows={4}
                     disabled={pushSending}
                     onChange={(event) => setPushBody(event.target.value.slice(0, VENUE_PUSH_BODY_MAX))}
-                    className="panel-field min-h-[5.5rem] resize-y"
+                    className={`${panelTextareaClass} min-h-[6.5rem] w-full min-w-0 break-words`}
                     aria-describedby="venue-push-body-hint"
                     placeholder="Например: сегодня −20% на кофе до 18:00"
                   />
@@ -644,7 +646,7 @@ export function OwnerMarketingSection({
                 <div className="min-w-0">
                   <p className="panel-eyebrow text-accent">Флаер «Заказывайте заранее!»</p>
                   <p className="mt-2 text-sm leading-6 text-muted">
-                    Название и иконка подставляются из «Моё приложение» и названия заведения. QR ведёт на ваше меню.
+                    Название и иконка подставляются из «Веб-приложение» и названия заведения. QR ведёт на ваше меню.
                     Текст предложения можно оставить пустым — блок на флаере скрывается. Настройки хранятся только в
                     этом сеансе.
                   </p>
@@ -664,14 +666,14 @@ export function OwnerMarketingSection({
                 )}
 
                 <label className="grid min-w-0 gap-2 text-sm">
-                  <span className="text-muted">Текст скидочного предложения</span>
+                  <span className="font-medium text-foreground">Текст скидочного предложения</span>
                   <textarea
                     value={discountInput}
                     placeholder={ORDER_AHEAD_OFFER_PLACEHOLDER}
                     maxLength={ORDER_AHEAD_OFFER_MAX_LENGTH}
-                    rows={3}
+                    rows={4}
                     onChange={(event) => setDiscountInput(normalizeOrderAheadDiscountInput(event.target.value))}
-                    className="panel-field min-h-[5.5rem] resize-y"
+                    className={`${panelTextareaClass} min-h-[6.5rem] w-full min-w-0 break-words`}
                     aria-describedby="order-ahead-discount-hint"
                   />
                   <span id="order-ahead-discount-hint" className="text-[13px] leading-5 text-muted">
@@ -680,39 +682,41 @@ export function OwnerMarketingSection({
                   </span>
                 </label>
 
-                <div className="min-w-0">
-                  <p className="panel-eyebrow text-accent">Предпросмотр</p>
-                  <div className="mt-3 max-w-full overflow-hidden rounded-2xl border border-line bg-background p-3">
-                    <PreviewFrame width={ORDER_AHEAD_FLYER_WIDTH} height={ORDER_AHEAD_FLYER_HEIGHT}>
-                      <OrderAheadFlyerCanvas
-                        ref={orderAheadRef}
-                        appTitle={appTitle}
-                        appIconSrc={appIconSrc}
-                        qrDataUrl={qrDataUrl}
-                        discountLabel={discountLabel}
-                      />
-                    </PreviewFrame>
+                <OwnerMarketingQrReveal>
+                  <div className="min-w-0">
+                    <p className="panel-eyebrow text-accent">Предпросмотр</p>
+                    <div className="mt-3 max-w-full overflow-hidden rounded-2xl border border-line bg-background p-3">
+                      <PreviewFrame width={ORDER_AHEAD_FLYER_WIDTH} height={ORDER_AHEAD_FLYER_HEIGHT}>
+                        <OrderAheadFlyerCanvas
+                          ref={orderAheadRef}
+                          appTitle={appTitle}
+                          appIconSrc={appIconSrc}
+                          qrDataUrl={qrDataUrl}
+                          discountLabel={discountLabel}
+                        />
+                      </PreviewFrame>
+                    </div>
                   </div>
-                </div>
 
-                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                  <button
-                    type="button"
-                    disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
-                    onClick={() => void exportOrderAheadPng()}
-                    className="panel-btn panel-btn-primary w-full sm:w-auto"
-                  >
-                    {busy === "ahead-png" ? "Готовим PNG…" : "Скачать флаер PNG"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
-                    onClick={() => void exportOrderAheadPdf()}
-                    className="panel-btn panel-btn-ghost w-full sm:w-auto"
-                  >
-                    {busy === "ahead-pdf" ? "Готовим PDF…" : "Скачать флаер PDF"}
-                  </button>
-                </div>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                    <button
+                      type="button"
+                      disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
+                      onClick={() => void exportOrderAheadPng()}
+                      className="panel-btn panel-btn-primary w-full sm:w-auto"
+                    >
+                      {busy === "ahead-png" ? "Готовим PNG…" : "Скачать флаер PNG"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busy) || !menuUrl || !qrDataUrl}
+                      onClick={() => void exportOrderAheadPdf()}
+                      className="panel-btn panel-btn-ghost w-full sm:w-auto"
+                    >
+                      {busy === "ahead-pdf" ? "Готовим PDF…" : "Скачать флаер PDF"}
+                    </button>
+                  </div>
+                </OwnerMarketingQrReveal>
 
                 {notice ? (
                   <p

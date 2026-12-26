@@ -7,6 +7,8 @@ import { OwnerTelegramNotifications } from "@/components/owner-telegram-notifica
 
 const COLLAPSE_KEY = "nfcmenu.owner.notifications.collapsed";
 
+type NotificationsTab = "kassa" | "telegram";
+
 function readCollapsedPreference() {
   if (typeof window === "undefined") return true;
   try {
@@ -27,7 +29,7 @@ function writeCollapsedPreference(collapsed: boolean) {
 }
 
 /**
- * Owner «Уведомления»: Telegram + КАССА as independent channels under one section.
+ * Owner «Уведомления»: КАССА + Telegram as tabs (same chrome as Marketing).
  */
 export function OwnerNotifications({
   venueSlug,
@@ -39,6 +41,7 @@ export function OwnerNotifications({
   const [collapsed, setCollapsed] = useState(() =>
     startExpanded ? false : readCollapsedPreference(),
   );
+  const [tab, setTab] = useState<NotificationsTab>("kassa");
 
   const toggleCollapsed = () => {
     setCollapsed((current) => {
@@ -64,33 +67,80 @@ export function OwnerNotifications({
       </button>
 
       {!collapsed ? (
-        <div id="owner-notifications-panel" className="panel-collapse-body">
+        <div id="owner-notifications-panel" className="panel-collapse-body min-w-0">
           <p className="rounded-2xl border border-accent/25 bg-accent/10 px-4 py-3 text-sm leading-6 text-foreground">
             Желательно подключить кассира к двум каналам уведомлений, чтобы не пропускать новые
             заказы.
           </p>
 
-          <div className="mt-5 grid gap-5">
-            <div className="rounded-2xl border border-line bg-background/40 px-4 py-4 sm:px-5">
-              <p className="panel-eyebrow text-accent">Telegram</p>
-              <p className="mt-2 text-sm leading-6 text-muted">
-                Мгновенные уведомления о заказах и кнопки управления в чате бота.
-              </p>
-              <div className="mt-4">
-                <OwnerTelegramNotifications embedded />
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-line bg-background/40 px-4 py-4 sm:px-5">
-              <p className="panel-eyebrow text-accent">Касса</p>
-              <p className="mt-2 text-sm leading-6 text-muted">
-                Приложение NFCMENU «КАССА» и push-уведомления кассиру на телефоне.
-              </p>
-              <div className="mt-4">
-                <OwnerKassaCashiers embedded venueSlug={venueSlug} />
-              </div>
-            </div>
+          <div
+            className="mb-5 mt-5 grid grid-cols-2 gap-1 rounded-2xl border border-line bg-card p-1"
+            role="tablist"
+            aria-label="Подразделы уведомлений"
+          >
+            <button
+              type="button"
+              role="tab"
+              id="owner-notifications-tab-kassa"
+              aria-selected={tab === "kassa"}
+              aria-controls="owner-notifications-panel-kassa"
+              onClick={() => setTab("kassa")}
+              className={`min-h-11 rounded-xl px-1.5 text-sm font-semibold transition sm:px-2 ${
+                tab === "kassa"
+                  ? "bg-accent text-[#062117] shadow-sm"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              <span className="block leading-snug">Приложение «Касса»</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="owner-notifications-tab-telegram"
+              aria-selected={tab === "telegram"}
+              aria-controls="owner-notifications-panel-telegram"
+              onClick={() => setTab("telegram")}
+              className={`min-h-11 rounded-xl px-2 text-sm font-semibold transition ${
+                tab === "telegram"
+                  ? "bg-accent text-[#062117] shadow-sm"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              Telegram-бот
+            </button>
           </div>
+
+          {tab === "kassa" ? (
+            <div
+              id="owner-notifications-panel-kassa"
+              role="tabpanel"
+              aria-labelledby="owner-notifications-tab-kassa"
+              className="grid min-w-0 gap-4"
+            >
+              <div className="min-w-0">
+                <p className="panel-eyebrow text-accent">Касса</p>
+                <p className="mt-2 text-sm leading-6 text-muted">
+                  Приложение NFCMENU «КАССА» и push-уведомления кассиру на телефоне.
+                </p>
+              </div>
+              <OwnerKassaCashiers embedded venueSlug={venueSlug} />
+            </div>
+          ) : (
+            <div
+              id="owner-notifications-panel-telegram"
+              role="tabpanel"
+              aria-labelledby="owner-notifications-tab-telegram"
+              className="grid min-w-0 gap-4"
+            >
+              <div className="min-w-0">
+                <p className="panel-eyebrow text-accent">Telegram</p>
+                <p className="mt-2 text-sm leading-6 text-muted">
+                  Мгновенные уведомления о заказах и кнопки управления в чате бота.
+                </p>
+              </div>
+              <OwnerTelegramNotifications embedded />
+            </div>
+          )}
         </div>
       ) : null}
     </section>

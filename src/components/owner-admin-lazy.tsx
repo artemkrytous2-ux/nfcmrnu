@@ -32,10 +32,10 @@ const OwnerMessages = dynamic(
   },
 );
 
-const OwnerTelegramMiniApp = dynamic(
+const OwnerAppsSection = dynamic(
   () =>
-    import("@/components/owner-telegram-mini-app").then((mod) => ({
-      default: mod.OwnerTelegramMiniApp,
+    import("@/components/owner-apps-section").then((mod) => ({
+      default: mod.OwnerAppsSection,
     })),
   {
     ssr: false,
@@ -60,6 +60,16 @@ type MarketingProps = {
   published: boolean;
   pwaName: string;
   pwaIconPath: string;
+};
+
+type AppsProps = {
+  savedName: string;
+  venueName: string;
+  iconPath: string;
+  storage: "ready" | "missing";
+  onSaveName: (name: string) => Promise<{ ok: true } | { ok: false; message: string }>;
+  onSaveIcon: (file: File) => Promise<{ ok: true; path?: string } | { ok: false; message: string }>;
+  onDeleteIcon: () => Promise<{ ok: true } | { ok: false; message: string }>;
 };
 
 function wasSectionExpanded(key: string) {
@@ -90,7 +100,7 @@ export function LazyOwnerMarketingSection(props: MarketingProps) {
   return <OwnerMarketingSection {...props} defaultOpen />;
 }
 
-export function LazyOwnerTelegramMiniApp() {
+export function LazyOwnerAppsSection(props: AppsProps) {
   const [armed, setArmed] = useState(false);
 
   if (!armed) {
@@ -102,14 +112,16 @@ export function LazyOwnerTelegramMiniApp() {
           onClick={() => setArmed(true)}
           className="panel-collapse-trigger"
         >
-          <span className="panel-section-title">Telegram-приложение</span>
+          <span className="panel-section-title min-w-0 text-left leading-snug">
+            Веб-приложение / Telegram Mini App
+          </span>
           <ChevronDown className="size-5 shrink-0 text-muted" />
         </button>
       </section>
     );
   }
 
-  return <OwnerTelegramMiniApp startExpanded />;
+  return <OwnerAppsSection {...props} defaultOpen />;
 }
 
 /** Loads messages chunk on first expand (or if the user left it expanded). */

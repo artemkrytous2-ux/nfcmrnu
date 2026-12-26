@@ -210,8 +210,8 @@ export function resolveOwnerCashierContactChannel(
 }
 
 export function cashierContactButtonLabel(channel: OrderChannel) {
-  if (channel === "telegram") return "Связаться с кассиром через Telegram";
-  return "Связаться с кассиром через MAX";
+  if (channel === "telegram") return "Написать в Telegram";
+  return "Написать в MAX";
 }
 
 /**

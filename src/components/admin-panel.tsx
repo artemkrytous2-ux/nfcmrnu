@@ -4,10 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Eye, EyeOff, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { DishPhoto } from "@/components/dish-photo";
 import {
+  LazyOwnerAppsSection,
   LazyOwnerMarketingSection,
   LazyOwnerMessages,
   LazyOwnerNotifications,
-  LazyOwnerTelegramMiniApp,
 } from "@/components/owner-admin-lazy";
 import { OwnerBillingBar, OwnerSubscriptionSection } from "@/components/owner-billing-bar";
 import {
@@ -29,7 +29,7 @@ import {
   type Dish,
   type Venue,
 } from "@/lib/menu";
-import { formatPhone } from "@/lib/order";
+import { formatPhone, venuePhoneHref } from "@/lib/order";
 import { menuPhotoUrl } from "@/lib/photos";
 import { useSuperadminMenu } from "@/lib/use-superadmin-menu";
 import { type BusinessKind } from "@/lib/business-kind";
@@ -280,7 +280,9 @@ function MenuEditor({
 
     setOrderPhoneError("");
     setSavingSettings(true);
-    const result = await saveSettings(settings);
+    // Owner UI no longer exposes MAX — keep contact saves without that channel.
+    const payload = source === "contact" ? { ...settings, max: false } : settings;
+    const result = await saveSettings(payload);
     setSavingSettings(false);
     if (!result.ok) {
       if (result.field === "orderPhone") {
@@ -294,7 +296,8 @@ function MenuEditor({
       return;
     }
     if (source === "contact") {
-      setContactSaveMessage("Связь с кассиром сохранена");
+      setSettings((current) => ({ ...current, max: false }));
+      setContactSaveMessage("Контакты кассира сохранены");
     } else {
       setSettingsMessage("Настройки сохранены");
     }
@@ -766,138 +769,177 @@ function MenuEditor({
             <div className="grid gap-5 border-t border-line px-4 py-5 text-sm leading-6 text-muted">
               <div>
                 <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">
-                  Быстрый старт: 7 шагов до первых заказов
-                </p>
-                <p className="mt-3">
-                  Заполните название, адрес и график в разделе{" "}
-                  <span className="font-medium text-foreground">«Расширенные настройки»</span>.
+                  Быстрый старт
                 </p>
                 <ol className="mt-3 list-decimal space-y-2 pl-5">
                   <li>
-                    Создайте разделы меню в{" "}
-                    <span className="font-medium text-foreground">«Редакции меню»</span>.
+                    В <span className="font-medium text-foreground">«Расширенных настройках»</span>{" "}
+                    укажите название, адрес, часы работы и контакты кассира. Нажмите сохранить.
                   </li>
                   <li>
-                    Добавьте блюда, фото и цены в{" "}
-                    <span className="font-medium text-foreground">«Каталоге»</span>.
+                    В <span className="font-medium text-foreground">«Редакции меню»</span> создайте
+                    категории (например: «Пицца», «Напитки»).
                   </li>
                   <li>
-                    Укажите приём оплаты (при получении или переводом) в{" "}
-                    <span className="font-medium text-foreground">«Способах оплаты»</span>.
+                    Кнопкой <span className="font-medium text-foreground">«+ Добавить блюдо»</span>{" "}
+                    добавьте позиции с фото и ценой.
                   </li>
                   <li>
-                    Настройте{" "}
-                    <span className="font-medium text-foreground">«Уведомления»</span> (Telegram и/или
-                    КАССА), чтобы заказы сразу поступали кассиру или на кухню.
+                    В <span className="font-medium text-foreground">«Способах оплаты»</span> включите
+                    оплату при получении и/или переводом.
+                  </li>
+                  <li>
+                    В <span className="font-medium text-foreground">«Уведомлениях»</span> подключите
+                    приложение «Касса» и/или Telegram-бота — так новые заказы не пропустятся.
                   </li>
                   <li>
                     Нажмите <span className="font-medium text-foreground">«Посмотреть сайт»</span> и
-                    сделайте тестовый заказ на одну позицию.
+                    сделайте тестовый заказ.
                   </li>
                   <li>
-                    Скачайте макеты QR-кодов в разделе{" "}
-                    <span className="font-medium text-foreground">«Маркетинг»</span> и распечатайте их
-                    для зала и упаковки.
+                    В <span className="font-medium text-foreground">«Маркетинге»</span> скачайте QR для
+                    меню и для отзывов, распечатайте и поставьте в зале.
                   </li>
                 </ol>
               </div>
 
               <div>
                 <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">
-                  Навигация по личному кабинету
+                  Разделы кабинета
                 </p>
-                <ul className="mt-3 grid gap-3">
+                <ul className="mt-3 grid gap-3.5">
                   <li>
-                    <span className="font-medium text-foreground">Каталог</span>
+                    <span className="font-medium text-foreground">Сообщения</span>
                     {" — "}
-                    добавление блюд, фотографий, цен и быстрый стоп-лист.
+                    письма и новости от команды NFCMENU. Откройте раздел, чтобы прочитать.
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Каталог (Все блюда)</span>
+                    {" — "}
+                    здесь вы добавляете и правите блюда: название, цена, фото, описание. Можно
+                    скрыть позицию из меню кнопкой «Скрыть», если блюда нет в наличии.
                   </li>
                   <li>
                     <span className="font-medium text-foreground">Редакция меню</span>
                     {" — "}
-                    создание категорий и настройка их порядка.
-                  </li>
-                  <li>
-                    <span className="font-medium text-foreground">Способы оплаты</span>
-                    {" — "}
-                    настройка оплаты при получении и переводом, а также контактов для связи гостя с
-                    кассиром.{" "}
-                    <em>
-                      (Интеграция с онлайн-оплатой по СБП скоро появится в обновлениях.)
-                    </em>
-                  </li>
-                  <li>
-                    <span className="font-medium text-foreground">Уведомления</span>
-                    {" — "}
-                    Telegram и приложение КАССА: независимые каналы о новых заказах.
-                  </li>
-                  <li>
-                    <span className="font-medium text-foreground">Сообщения</span>
-                    {" — "}
-                    системные уведомления и новости от команды NFCMENU.
-                  </li>
-                  <li>
-                    <span className="font-medium text-foreground">Маркетинг</span>
-                    {" — "}
-                    готовые макеты с QR-кодами для заказов и отзывов на Яндекс Картах и 2ГИС.
-                  </li>
-                  <li>
-                    <span className="font-medium text-foreground">Расширенные настройки</span>
-                    {" — "}
-                    адрес, часы работы, описание и кнопка «Позвонить».
+                    категории меню и их порядок. Без категорий блюда некуда привязать.
                   </li>
                   {saveTheme ? (
                     <li>
                       <span className="font-medium text-foreground">Оформление сайта</span>
                       {" — "}
-                      выбор темы и загрузка обложки (баннера) заведения.
+                      тема оформления и обложка (баннер) сверху страницы заведения.
                     </li>
                   ) : null}
                   <li>
-                    <span className="font-medium text-foreground">Моё приложение</span>
+                    <span className="font-medium text-foreground">
+                      Веб-приложение / Telegram Mini App
+                    </span>
                     {" — "}
-                    настройка названия и иконки, с которой сайт сохраняется на главный экран телефона
-                    гостя.
+                    две вкладки:
+                    <ul className="mt-2 list-disc space-y-1.5 pl-5">
+                      <li>
+                        <span className="font-medium text-foreground">Веб-приложение</span> — название
+                        и иконка, с которыми меню сохраняется на экран «Домой» телефона гостя.
+                      </li>
+                      <li>
+                        <span className="font-medium text-foreground">Telegram Mini App</span> —
+                        подключение своего бота: гости открывают то же меню прямо в Telegram.
+                      </li>
+                    </ul>
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Маркетинг</span>
+                    {" — "}
+                    две вкладки:
+                    <ul className="mt-2 list-disc space-y-1.5 pl-5">
+                      <li>
+                        <span className="font-medium text-foreground">Рассылки</span> — короткое
+                        сообщение об акции подписчикам (на телефон и в Telegram). Есть лимит: не
+                        больше нескольких рассылок за 7 дней.
+                      </li>
+                      <li>
+                        <span className="font-medium text-foreground">QR</span> — флаер для перехода на
+                        сайт-приложение и флаеры для отзывов на Яндекс Картах и 2ГИС. Картинка QR и
+                        кнопки скачивания скрыты под «Показать QR-код» — нажмите, чтобы раскрыть,
+                        нажмите ещё раз, чтобы свернуть.
+                      </li>
+                    </ul>
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Способы оплаты</span>
+                    {" — "}
+                    только настройки оплаты: при получении и/или переводом (реквизиты для гостя).
+                    Онлайн-оплата пока недоступна.
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Уведомления</span>
+                    {" — "}
+                    две вкладки:
+                    <ul className="mt-2 list-disc space-y-1.5 pl-5">
+                      <li>
+                        <span className="font-medium text-foreground">Приложение «Касса»</span> —
+                        сотрудники видят заказы в приложении кассы и получают сигнал о новом заказе.
+                      </li>
+                      <li>
+                        <span className="font-medium text-foreground">Telegram-бот</span> — заказы и
+                        кнопки управления приходят в Telegram.
+                      </li>
+                    </ul>
+                    Желательно подключить оба канала, чтобы ничего не пропустить.
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Расширенные настройки</span>
+                    {" — "}
+                    данные заведения (название, адрес, телефон, часы) и блок{" "}
+                    <span className="font-medium text-foreground">«Контакты кассира»</span>: номер
+                    телефона (по нему можно сразу позвонить) и показ гостю кнопки «Написать в
+                    Telegram». Отдельно сохраните настройки заведения и контакты кассира.
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Подписка на NFCMENU</span>
+                    {" — "}
+                    внизу кабинета: срок доступа и кнопки продления тарифа. Если пробный период
+                    заканчивается, сверху появится напоминание с кнопкой «Продлить тариф».
+                  </li>
+                </ul>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">
+                  Полезные кнопки сверху
+                </p>
+                <ul className="mt-3 grid gap-2">
+                  <li>
+                    <span className="font-medium text-foreground">Посмотреть сайт</span>
+                    {" — "}
+                    открывает страницу заведения так, как её видят гости.
+                  </li>
+                  <li>
+                    <span className="font-medium text-foreground">Скопировать ссылку</span>
+                    {" — "}
+                    копирует адрес меню, чтобы отправить гостю или разместить в соцсетях.
                   </li>
                 </ul>
               </div>
 
               <div className="rounded-2xl border border-accent/40 bg-accent/10 p-4">
                 <p className="text-xs font-medium tracking-[0.16em] text-accent uppercase">
-                  Как получать больше заказов: 3 рабочих совета
+                  Как получать больше заказов
                 </p>
-                <p className="mt-3 text-sm leading-6 text-foreground">
-                  Создать сайт — это 50% успеха. Чтобы он каждый день приносил деньги без комиссий
-                  агрегаторов, используйте три простых приёма.
-                </p>
-                <div className="mt-4 grid gap-4 text-sm leading-6">
-                  <div>
-                    <p className="font-medium text-foreground">
-                      1. Разместите QR-код меню на видном месте.
-                    </p>
-                    <p className="mt-1">
-                      Поставьте таблички у кассы и на столиках, приклейте QR-коды на пакеты с
-                      доставкой. Добавьте ссылку на меню в соцсети, Яндекс Карты и 2ГИС.
-                    </p>
-                  </div>
-                  <div>
-                    <p className="font-medium text-foreground">2. Собирайте живые отзывы на картах.</p>
-                    <p className="mt-1">
-                      Поставьте QR-табличку для отзывов на стойку и просите довольных гостей оставить
-                      оценку на Яндекс Картах или 2ГИС. Высокий рейтинг помогает привлекать новых
-                      гостей из поиска.
-                    </p>
-                  </div>
-                  <div>
-                    <p className="font-medium text-foreground">
-                      3. Мотивируйте гостей сохранить ваше приложение.
-                    </p>
-                    <p className="mt-1">Повесьте у кассы объявление:</p>
-                    <p className="mt-2 italic text-foreground">
-                      «Сохрани наше меню на экран телефона и получи скидку 15% (или напиток в подарок)
-                      на заказ».
-                    </p>
-                  </div>
+                <div className="mt-3 grid gap-3 text-sm leading-6">
+                  <p>
+                    <span className="font-medium text-foreground">1.</span> Поставьте QR меню у кассы
+                    и на столах — гости заказывают сами, без очереди.
+                  </p>
+                  <p>
+                    <span className="font-medium text-foreground">2.</span> QR для отзывов на стойке
+                    помогает собирать оценки на Яндекс Картах и 2ГИС.
+                  </p>
+                  <p>
+                    <span className="font-medium text-foreground">3.</span> Предложите гостю сохранить
+                    приложение на экран телефона — так проще возвращаться к вам снова.
+                  </p>
                 </div>
               </div>
             </div>
@@ -1226,6 +1268,46 @@ function MenuEditor({
           ) : null}
         </section>
 
+        {saveTheme ? (
+          <OwnerThemeSection
+            saved={theme}
+            storage={themeStorage}
+            site={site}
+            onSave={saveTheme}
+            banner={{
+              src: bannerSrc,
+              hasBanner: Boolean(menu.venue.banner),
+              busy: bannerBusy,
+              notice: bannerNotice,
+              hint: copy.bannerHint,
+              onFile: (file) => void onBannerFile(file),
+              onRemove: () => void removeBanner(),
+            }}
+          />
+        ) : null}
+        <LazyOwnerAppsSection
+          savedName={pwaName}
+          venueName={menu.venue.name}
+          iconPath={pwaIcon}
+          storage={pwaStorage}
+          onSaveName={savePwaName}
+          onSaveIcon={setPwaIcon}
+          onDeleteIcon={deletePwaIcon}
+        />
+        <LazyOwnerMarketingSection
+          venueName={menu.venue.name}
+          slug={site?.slug ?? ""}
+          published={Boolean(site?.published)}
+          pwaName={pwaName}
+          pwaIconPath={pwaIcon}
+        />
+        <OwnerPaymentSettingsSection
+          saved={paymentSettingsSaved ?? defaultOwnerPaymentSettings()}
+          storage={paymentSettingsStorage}
+          loadError={paymentSettingsError}
+          onSave={savePaymentSettings}
+        />
+        <LazyOwnerNotifications venueSlug={site?.slug ?? ""} />
         <section className="panel-card panel-card-flush mt-6">
           <button
             type="button"
@@ -1312,9 +1394,6 @@ function MenuEditor({
                     />
                     {copy.showCallButton}
                   </label>
-                  <p className="text-sm leading-6 text-muted">
-                    Канал связи клиента с кассиром (Telegram / MAX) настраивается в разделе «Способы оплаты».
-                  </p>
                   {settingsError ? <p className="panel-danger-text text-sm">{settingsError}</p> : null}
                   {settingsMessage ? <p className="text-sm text-accent">{settingsMessage}</p> : null}
                   <button
@@ -1327,79 +1406,75 @@ function MenuEditor({
                   </button>
                 </div>
               </div>
+
+              <div className="panel-nested grid gap-4">
+                <div>
+                  <p className="panel-eyebrow text-accent">Контакты кассира</p>
+                  <p className="mt-2 text-sm leading-6 text-muted">
+                    Номер и Telegram для связи гостя с кассиром после заказа. Не влияет на уведомления о
+                    новых заказах владельцу.
+                  </p>
+                </div>
+                <Field label={copy.cashierPhone}>
+                  <input
+                    inputMode="tel"
+                    value={settings.orderPhone}
+                    onChange={(event) => {
+                      const orderPhone = formatPhone(event.target.value);
+                      setSettings((current) => ({ ...current, orderPhone }));
+                      setOrderPhoneError((current) =>
+                        current ? cashierPhoneError(orderPhone, copy.cashierPhoneRequired) : "",
+                      );
+                    }}
+                    disabled={savingSettings}
+                    className={`${fieldClass} disabled:opacity-60`}
+                    placeholder="+7 981 881-04-30"
+                    aria-invalid={orderPhoneError ? true : undefined}
+                  />
+                  {orderPhoneError ? (
+                    <p className="text-sm text-[#ff5a5a]" role="alert">
+                      {orderPhoneError}
+                    </p>
+                  ) : null}
+                  {(() => {
+                    const callHref = venuePhoneHref(settings.orderPhone);
+                    if (!callHref) return null;
+                    return (
+                      <a
+                        href={callHref}
+                        className="mt-1 inline-flex text-sm font-medium text-accent underline-offset-2 hover:underline"
+                      >
+                        Позвонить кассиру · {settings.orderPhone.trim()}
+                      </a>
+                    );
+                  })()}
+                </Field>
+                <label className="flex items-center gap-3 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={settings.telegram}
+                    disabled={savingSettings}
+                    onChange={(event) =>
+                      setSettings((current) => ({ ...current, telegram: event.target.checked }))
+                    }
+                    className="size-4 accent-[#3dbe7a]"
+                  />
+                  Показывать гостю кнопку «Написать в Telegram»
+                </label>
+                {contactSaveError ? <p className="panel-danger-text text-sm">{contactSaveError}</p> : null}
+                {contactSaveMessage ? <p className="text-sm text-accent">{contactSaveMessage}</p> : null}
+                <button
+                  type="button"
+                  onClick={() => void saveVenueSettings("contact")}
+                  disabled={savingSettings}
+                  className={panelBtnGhostClass}
+                >
+                  {savingSettings ? "Сохраняем…" : "Сохранить контакты кассира"}
+                </button>
+              </div>
             </div>
           ) : null}
         </section>
-
-        {saveTheme ? (
-          <OwnerThemeSection
-            saved={theme}
-            storage={themeStorage}
-            site={site}
-            onSave={saveTheme}
-            banner={{
-              src: bannerSrc,
-              hasBanner: Boolean(menu.venue.banner),
-              busy: bannerBusy,
-              notice: bannerNotice,
-              hint: copy.bannerHint,
-              onFile: (file) => void onBannerFile(file),
-              onRemove: () => void removeBanner(),
-            }}
-          />
-        ) : null}
-        <OwnerAppSection
-          savedName={pwaName}
-          venueName={menu.venue.name}
-          iconPath={pwaIcon}
-          storage={pwaStorage}
-          onSaveName={savePwaName}
-          onSaveIcon={setPwaIcon}
-          onDeleteIcon={deletePwaIcon}
-        />
-        <LazyOwnerMarketingSection
-          venueName={menu.venue.name}
-          slug={site?.slug ?? ""}
-          published={Boolean(site?.published)}
-          pwaName={pwaName}
-          pwaIconPath={pwaIcon}
-        />
-        <LazyOwnerTelegramMiniApp />
-        <OwnerPaymentSettingsSection
-          saved={paymentSettingsSaved ?? defaultOwnerPaymentSettings()}
-          storage={paymentSettingsStorage}
-          loadError={paymentSettingsError}
-          onSave={savePaymentSettings}
-          contact={{
-            orderPhone: settings.orderPhone,
-            telegram: settings.telegram,
-            max: settings.max,
-            orderPhoneError,
-            labels: {
-              cashierPhone: copy.cashierPhone,
-              cashierContactMethod: copy.cashierContactMethod,
-              telegramOrders: copy.telegramOrders,
-              maxOrders: copy.maxOrders,
-            },
-            saving: savingSettings,
-            saveError: contactSaveError,
-            saveMessage: contactSaveMessage,
-            onOrderPhoneChange: (orderPhone) => {
-              setSettings((current) => ({ ...current, orderPhone }));
-              setOrderPhoneError((current) =>
-                current ? cashierPhoneError(orderPhone, copy.cashierPhoneRequired) : "",
-              );
-            },
-            onTelegramChange: (telegram) => {
-              setSettings((current) => ({ ...current, telegram }));
-            },
-            onMaxChange: (max) => {
-              setSettings((current) => ({ ...current, max }));
-            },
-            onSaveContact: () => void saveVenueSettings("contact"),
-          }}
-        />
-        <LazyOwnerNotifications venueSlug={site?.slug ?? ""} />
         <OwnerSubscriptionSection />
       </div>
     );
@@ -1671,7 +1746,7 @@ function MenuEditor({
                 value={settings.orderPhone}
                 onChange={(event) => {
                   const orderPhone = formatPhone(event.target.value);
-                  setSettings((current) => ({ ...current, orderPhone }));
+                  setSettings((current) => ({ ...current, orderPhone, max: false }));
                   setOrderPhoneError((current) => (current ? cashierPhoneError(orderPhone) : ""));
                 }}
                 className={fieldClass}
@@ -1683,6 +1758,18 @@ function MenuEditor({
                   {orderPhoneError}
                 </p>
               ) : null}
+              {(() => {
+                const callHref = venuePhoneHref(settings.orderPhone);
+                if (!callHref) return null;
+                return (
+                  <a
+                    href={callHref}
+                    className="mt-1 inline-flex text-sm font-medium text-accent underline-offset-2 hover:underline"
+                  >
+                    Позвонить кассиру · {settings.orderPhone.trim()}
+                  </a>
+                );
+              })()}
             </Field>
             <div className="grid gap-3">
               <p className="text-sm font-medium">{copy.cashierContactMethod}</p>
@@ -1691,22 +1778,15 @@ function MenuEditor({
                   type="checkbox"
                   checked={settings.telegram}
                   onChange={(event) =>
-                    setSettings((current) => ({ ...current, telegram: event.target.checked }))
+                    setSettings((current) => ({
+                      ...current,
+                      telegram: event.target.checked,
+                      max: false,
+                    }))
                   }
                   className="size-4 accent-[#3dbe7a]"
                 />
-                {copy.telegramOrders}
-              </label>
-              <label className="flex items-center gap-3 text-sm">
-                <input
-                  type="checkbox"
-                  checked={settings.max}
-                  onChange={(event) =>
-                    setSettings((current) => ({ ...current, max: event.target.checked }))
-                  }
-                  className="size-4 accent-[#3dbe7a]"
-                />
-                {copy.maxOrders}
+                Показывать гостю кнопку «Написать в Telegram»
               </label>
             </div>
             <label className="flex items-center gap-3 text-sm">
@@ -1799,32 +1879,11 @@ const fieldClass = panelFieldClass;
 
 const tinyButton = `${panelBtnGhostClass} gap-1.5 px-3 text-muted`;
 
-type OwnerCashierContactProps = {
-  orderPhone: string;
-  telegram: boolean;
-  max: boolean;
-  orderPhoneError: string;
-  labels: {
-    cashierPhone: string;
-    cashierContactMethod: string;
-    telegramOrders: string;
-    maxOrders: string;
-  };
-  saving: boolean;
-  saveError: string;
-  saveMessage: string;
-  onOrderPhoneChange: (orderPhone: string) => void;
-  onTelegramChange: (telegram: boolean) => void;
-  onMaxChange: (max: boolean) => void;
-  onSaveContact: () => void;
-};
-
 function OwnerPaymentSettingsSection({
   saved,
   storage,
   loadError,
   onSave,
-  contact,
 }: {
   saved: OwnerPaymentSettings;
   storage: "ready" | "missing";
@@ -1832,7 +1891,6 @@ function OwnerPaymentSettingsSection({
   onSave?: (
     settings: OwnerPaymentSettings,
   ) => Promise<{ ok: true } | { ok: false; message: string }>;
-  contact: OwnerCashierContactProps;
 }) {
   const [draft, setDraft] = useState<OwnerPaymentSettings>(saved);
   const [draftSource, setDraftSource] = useState(saved);
@@ -2029,63 +2087,6 @@ function OwnerPaymentSettingsSection({
               {busy ? "Сохраняем…" : "Сохранить способы оплаты"}
             </button>
           </div>
-
-          <div className="panel-nested grid gap-4 border-dashed">
-            <div>
-              <p className="text-sm font-medium">{contact.labels.cashierContactMethod}</p>
-              <p className="mt-1 text-sm leading-6 text-muted">
-                Как гость сам связывается с кассиром после заказа. Можно включить один канал, оба
-                или ни одного. Не влияет на уведомления о заказах владельцу — боты подключаются в
-                блоке ниже.
-              </p>
-            </div>
-            <Field label={contact.labels.cashierPhone}>
-              <input
-                inputMode="tel"
-                value={contact.orderPhone}
-                onChange={(event) => contact.onOrderPhoneChange(formatPhone(event.target.value))}
-                disabled={contact.saving}
-                className={`${fieldClass} disabled:opacity-60`}
-                placeholder="+7 981 881-04-30"
-                aria-invalid={contact.orderPhoneError ? true : undefined}
-              />
-              {contact.orderPhoneError ? (
-                <p className="text-sm text-[#ff5a5a]" role="alert">
-                  {contact.orderPhoneError}
-                </p>
-              ) : null}
-            </Field>
-            <label className="flex items-center gap-3 text-sm">
-              <input
-                type="checkbox"
-                checked={contact.telegram}
-                disabled={contact.saving}
-                onChange={(event) => contact.onTelegramChange(event.target.checked)}
-                className="size-4 accent-[#3dbe7a]"
-              />
-              {contact.labels.telegramOrders}
-            </label>
-            <label className="flex items-center gap-3 text-sm">
-              <input
-                type="checkbox"
-                checked={contact.max}
-                disabled={contact.saving}
-                onChange={(event) => contact.onMaxChange(event.target.checked)}
-                className="size-4 accent-[#3dbe7a]"
-              />
-              {contact.labels.maxOrders}
-            </label>
-            {contact.saveError ? <p className="panel-danger-text text-sm">{contact.saveError}</p> : null}
-            {contact.saveMessage ? <p className="text-sm text-accent">{contact.saveMessage}</p> : null}
-            <button
-              type="button"
-              onClick={contact.onSaveContact}
-              disabled={contact.saving}
-              className={panelBtnGhostClass}
-            >
-              {contact.saving ? "Сохраняем…" : "Сохранить связь с кассиром"}
-            </button>
-          </div>
         </div>
       ) : null}
     </section>
@@ -2262,158 +2263,6 @@ function OwnerThemeSection({
           {busy ? "Сохраняем…" : "Сохранить оформление"}
         </button>
       </div>
-      </div>
-      </div>
-      ) : null}
-    </section>
-  );
-}
-
-function OwnerAppSection({
-  savedName,
-  venueName,
-  iconPath,
-  storage,
-  onSaveName,
-  onSaveIcon,
-  onDeleteIcon,
-}: {
-  savedName: string;
-  venueName: string;
-  iconPath: string;
-  storage: "ready" | "missing";
-  onSaveName: (name: string) => Promise<{ ok: true } | { ok: false; message: string }>;
-  onSaveIcon: (file: File) => Promise<{ ok: true; path?: string } | { ok: false; message: string }>;
-  onDeleteIcon: () => Promise<{ ok: true } | { ok: false; message: string }>;
-}) {
-  const [name, setName] = useState(savedName);
-  const [nameSource, setNameSource] = useState(savedName);
-  const [notice, setNotice] = useState<{ tone: "error" | "success"; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(false);
-  const unavailable = storage === "missing";
-  const previewName = name.trim() || venueName.trim() || "Приложение";
-  const previewSrc = iconPath ? menuPhotoUrl(iconPath) : "/icons/icon-192.png";
-
-  if (savedName !== nameSource) {
-    setNameSource(savedName);
-    setName(savedName);
-  }
-
-  const saveName = async () => {
-    setBusy(true);
-    const result = await onSaveName(name);
-    setBusy(false);
-    if (!result.ok) {
-      setNotice({ tone: "error", text: result.message });
-      return;
-    }
-    setNotice({ tone: "success", text: "Название приложения сохранено" });
-  };
-
-  const uploadIcon = async (file: File | undefined) => {
-    if (!file || busy) return;
-    setNotice(null);
-    setBusy(true);
-    const result = await onSaveIcon(file);
-    setBusy(false);
-    if (!result.ok) {
-      setNotice({ tone: "error", text: result.message });
-      return;
-    }
-    setNotice({ tone: "success", text: "Иконка сохранена" });
-  };
-
-  const removeIcon = async () => {
-    if (busy) return;
-    setNotice(null);
-    setBusy(true);
-    const result = await onDeleteIcon();
-    setBusy(false);
-    if (!result.ok) {
-      setNotice({ tone: "error", text: result.message });
-      return;
-    }
-    setNotice({ tone: "success", text: "Иконка удалена. На экране будет стандартная иконка NFCMENU." });
-  };
-
-  return (
-    <section className="panel-card panel-card-flush mt-6">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-        className="panel-collapse-trigger"
-      >
-        <span className="font-medium">Моё приложение</span>
-        <ChevronDown className={`size-5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
-      </button>
-      {open ? (
-      <div className="border-t border-line px-4 py-5">
-      <p className="mt-2 text-sm leading-6 text-muted">
-        Название и иконка для экрана «Домой» этого заведения. Пустое название означает название заведения. Своя иконка
-        обрезается по центру до квадрата. Пока её нет, используется стандартная иконка NFCMENU.
-      </p>
-      <div className="mt-4 flex items-center gap-4 rounded-2xl border border-line bg-background p-4">
-        <DishPhoto src={previewSrc} alt="" className="size-16 shrink-0 rounded-2xl" sizes="64px" />
-        <div className="min-w-0">
-          <p className="text-xs text-muted">На экране «Домой»</p>
-          <p className="mt-1 truncate text-base font-medium">{previewName}</p>
-        </div>
-      </div>
-      <div className="mt-4 grid gap-2">
-        <label className="text-sm" htmlFor="pwa-app-name">
-          Название приложения
-        </label>
-        <input
-          id="pwa-app-name"
-          value={name}
-          maxLength={40}
-          disabled={unavailable || busy}
-          onChange={(event) => {
-            setName(event.target.value.slice(0, 40));
-            setNotice(null);
-          }}
-          className={fieldClass}
-          placeholder={venueName || "Название на экране"}
-        />
-        <p className="text-xs text-muted">{name.trim().length} из 40</p>
-      </div>
-      {unavailable ? (
-        <p className="mt-4 panel-danger-text text-sm" role="alert">
-          Сохранение приложения пока недоступно. Обновление базы ещё не применено.
-        </p>
-      ) : null}
-      {notice ? (
-        <p className={`mt-4 text-sm ${notice.tone === "error" ? "panel-danger-text" : "text-accent"}`} role={notice.tone === "error" ? "alert" : "status"}>
-          {notice.text}
-        </p>
-      ) : null}
-      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-        <button
-          type="button"
-          onClick={() => void saveName()}
-          disabled={busy || unavailable || name.trim() === savedName}
-          className="panel-btn panel-btn-primary"
-        >
-          {busy ? "Сохраняем…" : "Сохранить название"}
-        </button>
-        <PhotoPicker
-          label={iconPath ? "Заменить иконку" : "Загрузить иконку"}
-          busy={busy}
-          disabled={unavailable}
-          onFile={(file) => void uploadIcon(file)}
-        />
-        {iconPath ? (
-          <button
-            type="button"
-            onClick={() => void removeIcon()}
-            disabled={busy || unavailable}
-            className={panelBtnGhostClass}
-          >
-            Удалить иконку
-          </button>
-        ) : null}
       </div>
       </div>
       ) : null}

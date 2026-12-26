@@ -31,11 +31,8 @@ assert(ordersOff.length === 0, "order_enabled false hides contact");
 const flags = resolveOwnerClientContactChannels({ telegram: false, max: true }, true);
 assert(flags.telegram === false && flags.max === true, "independent flags");
 
-assert(
-  cashierContactButtonLabel("telegram") === "Связаться с кассиром через Telegram",
-  "telegram label",
-);
-assert(cashierContactButtonLabel("max") === "Связаться с кассиром через MAX", "max label");
+assert(cashierContactButtonLabel("telegram") === "Написать в Telegram", "telegram label");
+assert(cashierContactButtonLabel("max") === "Написать в MAX", "max label");
 
 const tgHref = cashierContactHref("telegram", "+7 900 000-00-00", "Здравствуйте!");
 assert(typeof tgHref === "string" && tgHref.includes("t.me/"), "telegram href");

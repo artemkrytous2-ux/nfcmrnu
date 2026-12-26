@@ -16,6 +16,7 @@ import {
 } from "@/components/owner-marketing-review-flyer";
 import { venueMarketingFileStem } from "@/lib/venue-public-url";
 import { panelBtnGhostClass, panelBtnPrimaryClass, panelTextareaClass } from "@/components/admin-ui";
+import { OwnerMarketingQrReveal } from "@/components/owner-marketing-qr-reveal";
 
 type Notice = { tone: "error" | "success"; text: string };
 
@@ -182,44 +183,46 @@ function FlyerSlot({
         </p>
       </div>
 
-      <div className="mx-auto max-w-full overflow-hidden">
-        <div
-          style={{
-            width: REVIEW_FLYER_WIDTH * previewScale,
-            height: REVIEW_FLYER_HEIGHT * previewScale,
-          }}
-        >
+      <OwnerMarketingQrReveal>
+        <div className="mx-auto max-w-full overflow-hidden">
           <div
             style={{
-              width: REVIEW_FLYER_WIDTH,
-              height: REVIEW_FLYER_HEIGHT,
-              transform: `scale(${previewScale})`,
-              transformOrigin: "top left",
+              width: REVIEW_FLYER_WIDTH * previewScale,
+              height: REVIEW_FLYER_HEIGHT * previewScale,
             }}
           >
-            <ReviewFlyerCanvas ref={flyerRef} platform={platform} qrDataUrl={qrDataUrl} />
+            <div
+              style={{
+                width: REVIEW_FLYER_WIDTH,
+                height: REVIEW_FLYER_HEIGHT,
+                transform: `scale(${previewScale})`,
+                transformOrigin: "top left",
+              }}
+            >
+              <ReviewFlyerCanvas ref={flyerRef} platform={platform} qrDataUrl={qrDataUrl} />
+            </div>
           </div>
         </div>
-      </div>
 
-      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-        <button
-          type="button"
-          disabled={Boolean(busy) || !qrDataUrl}
-          onClick={() => void exportPng()}
-          className={`${panelBtnPrimaryClass} w-full sm:w-auto`}
-        >
-          {busy === "png" ? "Готовим PNG…" : "Скачать флаер PNG"}
-        </button>
-        <button
-          type="button"
-          disabled={Boolean(busy) || !qrDataUrl}
-          onClick={() => void exportPdf()}
-          className={`${panelBtnGhostClass} w-full sm:w-auto`}
-        >
-          {busy === "pdf" ? "Готовим PDF…" : "Скачать флаер PDF"}
-        </button>
-      </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+          <button
+            type="button"
+            disabled={Boolean(busy) || !qrDataUrl}
+            onClick={() => void exportPng()}
+            className={`${panelBtnPrimaryClass} w-full sm:w-auto`}
+          >
+            {busy === "png" ? "Готовим PNG…" : "Скачать флаер PNG"}
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(busy) || !qrDataUrl}
+            onClick={() => void exportPdf()}
+            className={`${panelBtnGhostClass} w-full sm:w-auto`}
+          >
+            {busy === "pdf" ? "Готовим PDF…" : "Скачать флаер PDF"}
+          </button>
+        </div>
+      </OwnerMarketingQrReveal>
 
       {notice ? (
         <p
@@ -268,14 +271,20 @@ export function OwnerMarketingReviewFlyers({ venueName, slug }: Props) {
       </div>
 
       <label className="grid min-w-0 gap-2 text-sm">
-        <span className="text-muted">Ссылка на Яндекс Карты или 2ГИС</span>
+        <span className="font-medium text-foreground">Ссылка на Яндекс Карты или 2ГИС</span>
         <textarea
           value={rawUrl}
           rows={3}
           onChange={(event) => setRawUrl(event.target.value)}
-          placeholder="Ссылка или текст со ссылкой: https://yandex.ru/maps/... или https://2gis.ru/..."
-          className={panelTextareaClass}
+          placeholder="https://yandex.ru/maps/... или https://2gis.ru/..."
+          className={`${panelTextareaClass} min-h-[6.5rem] w-full min-w-0 break-all`}
+          spellCheck={false}
+          autoComplete="off"
+          inputMode="url"
         />
+        <span className="text-[13px] leading-5 text-muted">
+          Вставьте ссылку или текст со ссылкой — платформа определится автоматически.
+        </span>
       </label>
 
       {rawUrl.trim() ? (

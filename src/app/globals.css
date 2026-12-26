@@ -1260,6 +1260,17 @@ html:has(.home) {
   color: color-mix(in srgb, var(--muted) 70%, transparent);
 }
 
+.owner-marketing-qr-reveal-panel {
+  display: grid;
+  transition: grid-template-rows 0.3s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .owner-marketing-qr-reveal-panel {
+    transition: none;
+  }
+}
+
 .panel-btn {
   box-sizing: border-box;
   display: inline-flex;

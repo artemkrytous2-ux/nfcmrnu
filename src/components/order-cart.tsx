@@ -18,6 +18,7 @@ import {
   phoneDigits,
   resolveOwnerCashierContactChannels,
   venueContacts,
+  venuePhoneHref,
   type CartLine,
   type OrderChannel,
   type Pickup,
@@ -1941,17 +1942,17 @@ function CashierContactBlock({
     | { key: OrderChannel; kind: "button"; href: string; label: string }
     | { key: OrderChannel; kind: "error"; text: string };
 
+  // MAX contact channel removed from guest UI; keep Telegram + clickable phone.
+  const channels = contactChannels.filter((channel) => channel === "telegram");
+  const callHref = venuePhoneHref(orderPhone);
   const buttons: ContactButton[] = [];
-  for (const channel of contactChannels) {
+  for (const channel of channels) {
     const href = cashierContactHref(channel, orderPhone, message);
     if (!href) {
       buttons.push({
         key: channel,
         kind: "error",
-        text:
-          channel === "telegram"
-            ? "Не удалось открыть Telegram: у заведения не указан корректный номер для связи."
-            : "Не удалось открыть MAX: контакт кассира недоступен.",
+        text: "Не удалось открыть Telegram: у заведения не указан корректный номер для связи.",
       });
       continue;
     }
@@ -1970,7 +1971,7 @@ function CashierContactBlock({
     (item): item is Extract<ContactButton, { kind: "error" }> => item.kind === "error",
   );
 
-  if (actions.length === 0) {
+  if (actions.length === 0 && !callHref) {
     return (
       <div className="mt-4 grid gap-2">
         {errors.map((item) => (
@@ -1984,6 +1985,14 @@ function CashierContactBlock({
 
   return (
     <div className="mt-4 grid gap-2">
+      {callHref ? (
+        <a
+          href={callHref}
+          className="flex h-12 w-full items-center justify-center rounded-full border border-line bg-card px-4 text-center text-[15px] font-semibold leading-5 text-foreground"
+        >
+          {orderPhone.trim() || "Позвонить"}
+        </a>
+      ) : null}
       {actions.map((item) => (
         <button
           key={item.key}

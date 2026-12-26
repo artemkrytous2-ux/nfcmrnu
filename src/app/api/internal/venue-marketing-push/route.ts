@@ -8,13 +8,14 @@ import {
   VENUE_MARKETING_PUSH_BATCH_LIMIT,
   VENUE_MARKETING_PUSH_MAX_CHAIN_DEPTH,
 } from "@/lib/venue-marketing-push-server";
+import { processVenueMarketingTelegramDeliveries } from "@/lib/venue-marketing-telegram-server";
 import { logGuestPush } from "@/lib/guest-push-log";
 
 /**
- * Outbox worker for venue marketing Web Push (migration 83).
+ * Outbox worker for venue marketing campaigns (Web Push 83 + Telegram 87).
  * Triggered by: kick after campaign create + self-chain / delayed after() wakes.
  * Auth: Bearer / X-NFCMENU-Cron-Secret = VENUE_MARKETING_PUSH_CRON_SECRET
- * No external Cron required for draining ready batches.
+ * Channel failures stay independent. No external Cron required for ready batches.
  */
 export async function POST(request: Request) {
   if (!verifyVenueMarketingPushCronSecret(request)) {
@@ -76,21 +77,43 @@ export async function POST(request: Request) {
       chainDepth,
     });
 
-    const continued = await continueVenueMarketingPushAfterBatch(admin, batch, {
-      scheduleDelayed: (delayMs) => {
-        scheduleDelayedVenueMarketingKick({
-          delayMs,
-          delayedRound,
-          schedule: (task) => {
-            // Best-effort: Next.js after() keeps work after the response on supporting runtimes.
-            // Not a substitute for a durable scheduler if the instance is killed.
-            after(() => {
-              void task();
-            });
-          },
-        });
+    let telegram = {
+      claimed: 0,
+      sent: 0,
+      failed: 0,
+      gone: 0,
+      skipped: 0,
+      moreReadyLikely: false,
+    };
+    try {
+      telegram = await processVenueMarketingTelegramDeliveries(admin, { limit });
+    } catch (error) {
+      // Web Push batch already progressed — Telegram errors must not undo it.
+      logGuestPush("venue.tg.worker.route_error", {}, error);
+    }
+
+    const continued = await continueVenueMarketingPushAfterBatch(
+      admin,
+      {
+        ...batch,
+        moreReadyLikely: batch.moreReadyLikely || telegram.moreReadyLikely,
       },
-    });
+      {
+        scheduleDelayed: (delayMs) => {
+          scheduleDelayedVenueMarketingKick({
+            delayMs,
+            delayedRound,
+            schedule: (task) => {
+              // Best-effort: Next.js after() keeps work after the response on supporting runtimes.
+              // Not a substitute for a durable scheduler if the instance is killed.
+              after(() => {
+                void task();
+              });
+            },
+          });
+        },
+      },
+    );
 
     return Response.json({
       ok: true,
@@ -99,6 +122,11 @@ export async function POST(request: Request) {
       failed: continued.failed,
       gone: continued.gone,
       skipped: continued.skipped,
+      telegramClaimed: telegram.claimed,
+      telegramSent: telegram.sent,
+      telegramFailed: telegram.failed,
+      telegramGone: telegram.gone,
+      telegramSkipped: telegram.skipped,
       chainDepth: continued.chainDepth,
       chainedNext: continued.chainedNext,
       delayedKickMs: continued.delayedKickMs,

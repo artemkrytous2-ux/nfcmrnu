@@ -108,6 +108,8 @@ export async function POST(request: Request) {
     businessId: created.businessId,
     status: created.status,
     recipientsTotal: created.recipientsTotal,
+    pushRecipients: created.pushRecipients,
+    telegramRecipients: created.telegramRecipients,
     createdAt: created.createdAt,
     usedAfter: created.usedAfter ?? null,
     remainingAfter: created.remainingAfter ?? null,

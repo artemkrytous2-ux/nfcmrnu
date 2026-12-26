@@ -19,6 +19,8 @@ export type VenuePushQuota = {
   windowDays: number;
   nextAvailableAt: string | null;
   activeRecipients: number;
+  pushRecipients: number;
+  telegramRecipients: number;
 };
 
 export type VenuePushCampaignCreated = {
@@ -27,6 +29,8 @@ export type VenuePushCampaignCreated = {
   businessId: string;
   status: string;
   recipientsTotal: number;
+  pushRecipients: number;
+  telegramRecipients: number;
   createdAt: string | null;
   body?: string;
   usedAfter?: number;
@@ -90,6 +94,8 @@ export async function getOwnerVenuePushQuota(
       nextAvailableAt:
         typeof row.next_available_at === "string" ? row.next_available_at : null,
       activeRecipients: asNonNegInt(row.active_recipients, 0),
+      pushRecipients: asNonNegInt(row.push_recipients, asNonNegInt(row.active_recipients, 0)),
+      telegramRecipients: asNonNegInt(row.telegram_recipients, 0),
     },
   };
 }
@@ -157,6 +163,8 @@ export async function createOwnerVenuePushCampaign(input: {
       businessId,
       status: typeof row.status === "string" ? row.status : "queued",
       recipientsTotal: asNonNegInt(row.recipients_total, 0),
+      pushRecipients: asNonNegInt(row.push_recipients, 0),
+      telegramRecipients: asNonNegInt(row.telegram_recipients, 0),
       createdAt: typeof row.created_at === "string" ? row.created_at : null,
       body: typeof row.body === "string" ? row.body : undefined,
       usedAfter:

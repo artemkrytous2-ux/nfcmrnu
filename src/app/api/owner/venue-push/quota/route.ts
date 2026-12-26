@@ -22,6 +22,8 @@ export async function GET(request: Request) {
     ok: true,
     businessId: q.businessId,
     activeRecipients: q.activeRecipients,
+    pushRecipients: q.pushRecipients,
+    telegramRecipients: q.telegramRecipients,
     used: q.used,
     remaining: q.remaining,
     limit: q.limit,

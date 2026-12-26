@@ -118,6 +118,14 @@ export async function syncVenueTelegramBotProfile(input: {
     const name = venueTelegramBotDisplayName(profile.pwaName, profile.venueName);
     const nameApplied = name ? (await telegramJson(token, "setMyName", { name })).ok : false;
 
+    // Keep bot command list current for already-connected venues (A4: /stop).
+    await telegramJson(token, "setMyCommands", {
+      commands: [
+        { command: "start", description: "Меню и подписка на акции" },
+        { command: "stop", description: "Отписаться от акций" },
+      ],
+    });
+
     let photoApplied = false;
     const prepared = await loadProfileJpeg(input.admin, profile.iconPath);
     if (prepared) {

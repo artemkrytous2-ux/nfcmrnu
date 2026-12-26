@@ -199,7 +199,10 @@ export async function connectOwnerVenueTelegramBot(input: {
     };
   }
   await telegramCall(token, "setMyCommands", {
-    commands: [{ command: "start", description: "Открыть меню заведения" }],
+    commands: [
+      { command: "start", description: "Меню и подписка на акции" },
+      { command: "stop", description: "Отписаться от акций" },
+    ],
   });
   const confirmed = await confirmTelegramSetup(token, webhookUrl, menuUrl);
   if (!confirmed) {
@@ -326,15 +329,50 @@ export async function handleVenueTelegramWebhook(request: Request) {
   } catch {
     return true;
   }
-  const message = readPrivateStart(update);
-  if (!message || !row.token_ciphertext) return true;
+  const command = readPrivateBotCommand(update);
+  if (!command || !row.token_ciphertext) return true;
   try {
     const token = decryptVenueBotToken(row.token_ciphertext, row.business_id, row.token_key_version);
-    await telegramCall(token, "sendMessage", {
-      chat_id: message.chatId,
-      text: "Меню заведения открывается кнопкой «Меню» слева от поля сообщения.",
-      disable_web_page_preview: true,
-    });
+    if (command.command === "start") {
+      const {
+        VENUE_TELEGRAM_MARKETING_START_TEXT,
+        subscribeGuestVenueTelegramMarketing,
+        venueTelegramStartDisclosesMarketing,
+      } = await import("@/lib/guest-venue-telegram-marketing");
+      const text = VENUE_TELEGRAM_MARKETING_START_TEXT;
+      // Only persist subscription after the guest is told about promo notices.
+      if (!venueTelegramStartDisclosesMarketing(text)) return true;
+      const sent = await telegramCall(token, "sendMessage", {
+        chat_id: command.chatId,
+        text,
+        disable_web_page_preview: true,
+      });
+      if (sent.ok) {
+        await subscribeGuestVenueTelegramMarketing({
+          admin,
+          businessId: row.business_id,
+          telegramUserId: String(command.chatId),
+        });
+      }
+      return true;
+    }
+
+    if (command.command === "stop") {
+      const {
+        VENUE_TELEGRAM_MARKETING_STOP_TEXT,
+        unsubscribeGuestVenueTelegramMarketing,
+      } = await import("@/lib/guest-venue-telegram-marketing");
+      await unsubscribeGuestVenueTelegramMarketing({
+        admin,
+        businessId: row.business_id,
+        telegramUserId: String(command.chatId),
+      });
+      await telegramCall(token, "sendMessage", {
+        chat_id: command.chatId,
+        text: VENUE_TELEGRAM_MARKETING_STOP_TEXT,
+        disable_web_page_preview: true,
+      });
+    }
   } catch {
     // Guest still gets HTTP 200. Do not log the token or the update.
   }
@@ -381,6 +419,57 @@ export async function sendVenueGuestTelegramText(input: {
   } catch {
     return false;
   }
+}
+
+/**
+ * Маркетинговое сообщение гостю через бота заведения.
+ * Отдельно от ready-notify: возвращает blocked при блокировке бота.
+ */
+export async function sendVenueGuestTelegramMarketing(input: {
+  admin: SupabaseClient;
+  businessId: string;
+  chatId: string;
+  text: string;
+}): Promise<"sent" | "blocked" | "failed"> {
+  const businessId = input.businessId.trim();
+  const chatId = input.chatId.trim();
+  const text = input.text.trim();
+  if (!businessId || !/^[0-9]{1,20}$/.test(chatId) || !text) return "failed";
+
+  const { data, error } = await input.admin
+    .from("venue_telegram_bots")
+    .select("token_ciphertext, token_key_version, status")
+    .eq("business_id", businessId)
+    .eq("status", "active")
+    .maybeSingle();
+  if (error || !data || typeof data.token_ciphertext !== "string" || !data.token_ciphertext) {
+    return "failed";
+  }
+
+  try {
+    const token = decryptVenueBotToken(
+      data.token_ciphertext,
+      businessId,
+      typeof data.token_key_version === "number" ? data.token_key_version : 1,
+    );
+    const sent = await telegramCall(token, "sendMessage", {
+      chat_id: chatId,
+      text: text.slice(0, 4000),
+      disable_web_page_preview: true,
+    });
+    if (sent.ok) return "sent";
+    if (isTelegramBlockedGuest(sent.description)) return "blocked";
+    return "failed";
+  } catch {
+    return "failed";
+  }
+}
+
+function isTelegramBlockedGuest(description: string) {
+  const text = description.toLowerCase();
+  return /bot was blocked|user is deactivated|chat not found|forbidden: bot was blocked|peer_id_invalid/i.test(
+    text,
+  );
 }
 
 async function applyVenueAppProfile(admin: SupabaseClient, businessId: string, token: string) {
@@ -478,26 +567,54 @@ async function telegramCallOnce(token: string, method: string, body: Record<stri
       cache: "no-store",
     });
   } catch {
-    return { ok: false as const, retry: true, result: {} as Record<string, unknown> };
+    return {
+      ok: false as const,
+      retry: true,
+      result: {} as Record<string, unknown>,
+      description: "",
+    };
   }
-  let payload: { ok?: unknown; result?: unknown } | null = null;
+  let payload: { ok?: unknown; result?: unknown; description?: unknown } | null = null;
   try {
-    payload = (await response.json()) as { ok?: unknown; result?: unknown };
+    payload = (await response.json()) as {
+      ok?: unknown;
+      result?: unknown;
+      description?: unknown;
+    };
   } catch {
     payload = null;
   }
+  const description =
+    typeof payload?.description === "string" ? payload.description.trim().slice(0, 200) : "";
   const retry = response.status === 429 || response.status >= 500;
   if (!response.ok || !payload || payload.ok !== true) {
-    return { ok: false as const, retry, result: {} as Record<string, unknown> };
+    return {
+      ok: false as const,
+      retry,
+      result: {} as Record<string, unknown>,
+      description,
+    };
   }
-  if (payload.result === true) return { ok: true as const, retry: false, result: {} };
+  if (payload.result === true) {
+    return { ok: true as const, retry: false, result: {}, description: "" };
+  }
   if (!payload.result || typeof payload.result !== "object") {
-    return { ok: false as const, retry: false, result: {} as Record<string, unknown> };
+    return {
+      ok: false as const,
+      retry: false,
+      result: {} as Record<string, unknown>,
+      description,
+    };
   }
-  return { ok: true as const, retry: false, result: payload.result as Record<string, unknown> };
+  return {
+    ok: true as const,
+    retry: false,
+    result: payload.result as Record<string, unknown>,
+    description: "",
+  };
 }
 
-function readPrivateStart(update: unknown) {
+function readPrivateBotCommand(update: unknown): { command: "start" | "stop"; chatId: number } | null {
   if (!update || typeof update !== "object") return null;
   const message = (update as { message?: unknown }).message;
   if (!message || typeof message !== "object") return null;
@@ -505,10 +622,14 @@ function readPrivateStart(update: unknown) {
   const text = (message as { text?: unknown }).text;
   if (!chat || typeof chat !== "object") return null;
   if ((chat as { type?: unknown }).type !== "private") return null;
-  if (typeof text !== "string" || !/^\/start(?:@\w+)?(?:\s|$)/.test(text.trim())) return null;
+  if (typeof text !== "string") return null;
+  const trimmed = text.trim();
+  const start = /^\/start(?:@\w+)?(?:\s|$)/.test(trimmed);
+  const stop = /^\/stop(?:@\w+)?(?:\s|$)/.test(trimmed);
+  if (!start && !stop) return null;
   const chatId = (chat as { id?: unknown }).id;
-  if (typeof chatId !== "number" || !Number.isSafeInteger(chatId)) return null;
-  return { chatId };
+  if (typeof chatId !== "number" || !Number.isSafeInteger(chatId) || chatId <= 0) return null;
+  return { command: start ? "start" : "stop", chatId };
 }
 
 function hashSecret(secret: string) {

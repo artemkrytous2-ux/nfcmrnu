@@ -329,8 +329,31 @@ export function hasVenueMarketingPushCronSecret(): boolean {
  */
 export async function computeDelayedKickMs(admin: SupabaseClient): Promise<number | null> {
   const now = Date.now();
+  const pushDelay = await probeDeliveryRetryMs(
+    admin,
+    "business_push_campaign_deliveries",
+    now,
+  );
+  const telegramDelay = await probeDeliveryRetryMs(
+    admin,
+    "business_push_campaign_telegram_deliveries",
+    now,
+  );
+
+  const candidates = [pushDelay, telegramDelay].filter(
+    (value): value is number => typeof value === "number",
+  );
+  if (candidates.length === 0) return null;
+  return Math.min(...candidates);
+}
+
+async function probeDeliveryRetryMs(
+  admin: SupabaseClient,
+  table: "business_push_campaign_deliveries" | "business_push_campaign_telegram_deliveries",
+  now: number,
+): Promise<number | null> {
   const { data, error } = await admin
-    .from("business_push_campaign_deliveries")
+    .from(table)
     .select("next_attempt_at, status, claim_until, attempt_count")
     .in("status", ["pending", "processing"])
     .lt("attempt_count", CLAIM_MAX_ATTEMPTS)
@@ -339,7 +362,9 @@ export async function computeDelayedKickMs(admin: SupabaseClient): Promise<numbe
     .limit(1);
 
   if (error) {
+    if (/does not exist|schema cache|Could not find/i.test(error.message)) return null;
     logGuestPush("venue.worker.retry_probe_failed", {
+      table,
       message: error.message.slice(0, 120),
     });
     return null;
@@ -351,7 +376,6 @@ export async function computeDelayedKickMs(admin: SupabaseClient): Promise<numbe
   const target = Date.parse(row.next_attempt_at);
   if (!Number.isFinite(target)) return null;
 
-  // If processing with active lease, wait at least until lease end (claim won't pick it).
   let waitUntil = target;
   if (
     row.status === "processing" &&

@@ -30,6 +30,8 @@ const VENUE_PUSH_BODY_MAX = 180;
 
 type VenuePushQuotaView = {
   activeRecipients: number;
+  pushRecipients: number;
+  telegramRecipients: number;
   used: number;
   remaining: number;
   limit: number;
@@ -260,6 +262,8 @@ export function OwnerMarketingSection({
       }
       const next: VenuePushQuotaView = {
         activeRecipients: asNonNegInt(json.activeRecipients),
+        pushRecipients: asNonNegInt(json.pushRecipients),
+        telegramRecipients: asNonNegInt(json.telegramRecipients),
         used: asNonNegInt(json.used),
         remaining: asNonNegInt(json.remaining),
         limit: asNonNegInt(json.limit) || 3,
@@ -389,12 +393,14 @@ export function OwnerMarketingSection({
 
       pushIdempotencyKeyRef.current = null;
       const alreadyExists = json.alreadyExists === true;
+      const pushRecipients = asNonNegInt(json.pushRecipients);
+      const telegramRecipients = asNonNegInt(json.telegramRecipients);
       setPushBody("");
       setPushNotice({
         tone: "success",
         text: alreadyExists
           ? "Рассылка уже была создана ранее — повтор не засчитан."
-          : "Уведомление поставлено в очередь.",
+          : `Рассылка в очереди: Web Push ${pushRecipients}, Telegram ${telegramRecipients}.`,
       });
       await refreshPushQuota();
     } catch {
@@ -499,7 +505,7 @@ export function OwnerMarketingSection({
                   : "text-muted hover:text-foreground"
               }`}
             >
-              PUSH-рассылки
+              Рассылки
             </button>
             <button
               type="button"
@@ -528,8 +534,9 @@ export function OwnerMarketingSection({
               <div className="min-w-0">
                 <p className="panel-eyebrow text-accent">Уведомления для клиентов</p>
                 <p className="mt-2 text-sm leading-6 text-muted">
-                  Короткое push-сообщение получат гости, которые включили уведомления этого заведения
-                  (готовность заказа и акции). Не больше {pushQuota?.limit ?? 3} рассылок за 7 дней.
+                  Одно сообщение уйдёт одновременно в Web Push и Telegram: Web Push — гостям с
+                  согласием на акции, Telegram — тем, кто нажал «Старт» у бота заведения. Не больше{" "}
+                  {pushQuota?.limit ?? 3} рассылок за 7 дней.
                 </p>
 
                 {pushQuotaLoading && !pushQuota ? (
@@ -543,6 +550,16 @@ export function OwnerMarketingSection({
 
                 {pushQuota ? (
                   <ul className="mt-3 grid gap-1 text-sm leading-6 text-muted">
+                    <li>
+                      Подписчики:{" "}
+                      <span className="text-foreground">{pushQuota.activeRecipients}</span>
+                      {" "}
+                      · Web Push{" "}
+                      <span className="text-foreground">{pushQuota.pushRecipients}</span>
+                      {" "}
+                      · Telegram{" "}
+                      <span className="text-foreground">{pushQuota.telegramRecipients}</span>
+                    </li>
                     <li>
                       Рассылки за 7 дней:{" "}
                       <span className="text-foreground">
@@ -589,8 +606,8 @@ export function OwnerMarketingSection({
 
                 {pushQuota && pushQuota.activeRecipients < 1 ? (
                   <p className="mt-3 text-sm text-muted" role="status">
-                    Пока нет подписчиков — отправка недоступна. Гости подключают уведомления после
-                    заказа на странице меню.
+                    Пока нет подписчиков — отправка недоступна. Web Push: согласие после заказа;
+                    Telegram: «Старт» у бота заведения.
                   </p>
                 ) : null}
 

@@ -12,6 +12,10 @@ import { useCart } from "@/lib/use-cart";
 /** First-row cards (2 cols × 2) on a phone — high priority, rest stay lazy. */
 const PRIORITY_DISH_COUNT = 4;
 
+/** Public demo venue on the marketing site — guest bot for «Попробовать в Telegram». */
+const DEMO_MENU_SLUG = "nfcmenu-demo";
+const DEMO_TELEGRAM_BOT_URL = "https://t.me/testo_tomato_bot";
+
 export function MenuBoard({
   menu,
   ready,
@@ -144,6 +148,17 @@ export function MenuBoard({
             <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-6 text-muted">
               {menu.venue.subDescription.trimEnd()}
             </p>
+          ) : null}
+
+          {surface === "site" && cartScope === DEMO_MENU_SLUG ? (
+            <a
+              href={DEMO_TELEGRAM_BOT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-5 inline-flex h-11 items-center justify-center rounded-full border border-line bg-background px-4 text-sm font-semibold text-foreground"
+            >
+              Попробовать в Telegram
+            </a>
           ) : null}
         </>
       ) : (

@@ -881,6 +881,127 @@ html:has(.home) {
   }
 }
 
+/* Homepage FAQ accordion — minimal, full-bleed within .home-shell */
+.home-faq {
+  margin-top: 2rem;
+  border-top: 1px solid var(--line);
+}
+
+.home-faq-item {
+  border-bottom: 1px solid var(--line);
+}
+
+.home-faq-heading {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.home-faq-trigger {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.125rem 0;
+  text-align: left;
+  color: var(--foreground);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.home-faq-trigger:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 3px;
+  border-radius: 0.5rem;
+}
+
+.home-faq-question {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.home-faq-icon {
+  position: relative;
+  display: grid;
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  margin-top: 0.15rem;
+  place-items: center;
+  color: var(--muted);
+}
+
+.home-faq-icon-bar {
+  position: absolute;
+  display: block;
+  width: 0.75rem;
+  height: 1.5px;
+  border-radius: 999px;
+  background: currentColor;
+  transition: transform 0.22s ease, opacity 0.22s ease;
+}
+
+.home-faq-icon-bar-v {
+  transform: rotate(90deg);
+}
+
+.home-faq-icon.is-open .home-faq-icon-bar-v {
+  transform: rotate(90deg) scaleX(0);
+  opacity: 0;
+}
+
+.home-faq-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.28s ease;
+}
+
+.home-faq-panel[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+.home-faq-panel-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.home-faq-answer {
+  margin: 0;
+  padding: 0 1.75rem 1.25rem 0;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.home-faq-cta {
+  margin-top: 2.5rem;
+  padding-top: 2rem;
+  border-top: 1px solid var(--line);
+}
+
+@media (min-width: 640px) {
+  .home-faq-question {
+    font-size: 1rem;
+  }
+
+  .home-faq-trigger {
+    padding: 1.25rem 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-faq-icon-bar,
+  .home-faq-panel {
+    transition: none;
+  }
+}
+
 /* Prevent accidental horizontal scroll from wide children inside panels */
 .panel .panel-shell,
 .panel .panel-card,

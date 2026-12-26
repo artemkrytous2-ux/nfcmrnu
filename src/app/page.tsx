@@ -4,17 +4,17 @@ import Link from "next/link";
 import {
   Bell,
   LayoutDashboard,
-  ListChecks,
   ListOrdered,
   Megaphone,
+  MessageCircle,
   MonitorSmartphone,
-  Percent,
+  Palette,
   QrCode,
-  Settings2,
   ShoppingBag,
   Smartphone,
-  Zap,
+  UserPlus,
 } from "lucide-react";
+import { HomeFaq } from "@/components/home-faq";
 import { HomePurchaseButton, HomePurchaseLeadsProvider } from "@/components/home-purchase-leads";
 import { MONTH_PLAN_BENEFITS } from "@/lib/activation-plans";
 
@@ -34,7 +34,7 @@ const restaurantExample = {
   href: "/m/nfcmenu-demo",
 } as const;
 
-/** Infrastructure advantages — only features verified in product code. */
+/** Capabilities — only features verified in product code. */
 const advantages: {
   key: string;
   title: string;
@@ -42,90 +42,132 @@ const advantages: {
   icon: LucideIcon;
 }[] = [
   {
-    key: "site-app",
-    title: "Собственный сайт и приложение для клиентов",
-    text: "Гости открывают вашу страницу в браузере или по желанию сохраняют её на экран телефона с вашей иконкой и названием.",
+    key: "venue-site",
+    title: "Собственный сайт заведения",
+    text: "Меню, фотографии, цены, акции и информация о заведении на собственной странице под вашим брендом.",
     icon: MonitorSmartphone,
   },
   {
     key: "owner-cabinet",
     title: "Личный кабинет владельца",
-    text: "Управляете меню, заказами, оплатой, уведомлениями и оформлением из одной панели — с телефона или компьютера.",
+    text: "Самостоятельно управляйте содержимым сайта, меню, ценами, фотографиями и оформлением. Без программистов.",
     icon: LayoutDashboard,
   },
   {
-    key: "cashier-app",
-    title: "Приложение кассира",
-    text: "Отдельное приложение для сотрудников с удобным интерфейсом приёма и обработки заказов.",
+    key: "venue-app",
+    title: "Собственное приложение",
+    text: "Приложение с названием, логотипом и оформлением вашего заведения, которое гости могут установить на телефон.",
     icon: Smartphone,
   },
   {
-    key: "order-tracker",
-    title: "Трекер заказа для клиента",
-    text: "Гость видит актуальный статус своего заказа онлайн и не звонит, чтобы узнать, готов ли он.",
-    icon: ListChecks,
-  },
-  {
-    key: "guest-push",
-    title: "Push-уведомления клиентам",
-    text: "Когда заказ готов, клиент получает уведомление на телефон — меньше очередей у стойки и звонков.",
-    icon: Zap,
-  },
-  {
-    key: "guest-campaigns",
-    title: "PUSH-рассылки и возвращение клиентов",
-    text: "Рассылайте акции и специальные предложения, возвращайте клиентов и увеличивайте повторные продажи.",
-    icon: Megaphone,
-  },
-  {
-    key: "staff-alerts",
-    title: "Уведомления о новых заказах персоналу",
-    text: "Новые заказы сразу приходят в Telegram и в приложение кассира — команда не пропускает обращения.",
-    icon: Bell,
-  },
-  {
-    key: "fast-edit",
-    title: "Меню и цены правятся за секунды",
-    text: "Меняете позиции, фото, цены и стоп-лист сами — без дизайнера и перепечатки бумажного меню.",
-    icon: Settings2,
-  },
-  {
-    key: "online-orders",
-    title: "Онлайн-приём заказов без звонков",
-    text: "Клиент оформляет заказ с телефона сам: состав, контакты и способ оплаты уже в системе.",
+    key: "direct-orders",
+    title: "Прямые заказы без комиссий",
+    text: "Принимайте заказы заранее, в том числе до прихода гостя. Не теряйте продажи из-за очередей и не платите NFCMENU комиссию с каждого заказа.",
     icon: ShoppingBag,
   },
   {
-    key: "order-flow",
-    title: "Управление заказами и статусами",
-    text: "Принимайте заказы, отмечайте их готовность и выдачу в удобном интерфейсе кассы.",
+    key: "cashier-app",
+    title: "Касса для сотрудников",
+    text: "Принимайте заказы, управляйте их статусами и отмечайте готовность к выдаче в одном приложении.",
     icon: ListOrdered,
   },
   {
-    key: "brand-zero",
-    title: "Брендирование и 0% комиссии с заказов",
-    text: "Темы оформления, своя иконка приложения и готовые QR-макеты — выручка остаётся у вас, без комиссии агрегаторов.",
-    icon: Percent,
+    key: "ready-notify",
+    title: "Автоматические уведомления",
+    text: "Гость получает уведомление о готовности заказа и может забрать его, не ожидая у стойки.",
+    icon: Bell,
+  },
+  {
+    key: "guest-return",
+    title: "Возвращение клиентов",
+    text: "Отправляйте подписанным гостям уведомления об акциях, скидках и специальных предложениях, стимулируя повторные заказы.",
+    icon: Megaphone,
+  },
+  {
+    key: "telegram-orders",
+    title: "Заказы через Telegram",
+    text: "Собственный бот и Mini App заведения. Гости могут оформлять заказы прямо в Telegram без установки дополнительного приложения.",
+    icon: MessageCircle,
   },
 ];
 
-const howItWorks = [
+/** FAQ copy verified against production features (Mini App, kassa, staff Telegram, ready push, marketing). */
+const homeFaqItems = [
   {
-    step: "1",
-    title: "Заполняете каталог",
-    text: "Регистрируетесь и добавляете позиции, фото и цены в личном кабинете.",
-    icon: ListOrdered,
+    question: "Нужно ли клиентам устанавливать приложение?",
+    answer:
+      "Нет. Клиент может открыть меню по QR-коду или ссылке прямо в браузере. Также он может установить приложение заведения на экран телефона или оформить заказ через Telegram, если у заведения подключён Mini App.",
   },
   {
-    step: "2",
-    title: "Делитесь ссылкой или QR-кодом",
-    text: "Размещаете ссылку в соцсетях и на картах или ставите QR-код на стойке.",
+    question: "Можно ли принимать заказы через Telegram?",
+    answer:
+      "Да. К заведению можно подключить Telegram Mini App: гости открывают меню и оформляют заказ прямо в Telegram.",
+  },
+  {
+    question: "Как сотрудники будут получать заказы?",
+    answer:
+      "Сотрудники принимают и обрабатывают заказы в приложении кассира. Дополнительно новые заказы можно получать в Telegram — через подключение уведомлений для владельца и кассиров.",
+  },
+  {
+    question: "Как клиент узнает, что заказ готов?",
+    answer:
+      "Клиент получает уведомление о готовности заказа: через push в приложении заведения или через Telegram, если заказ оформлен в Mini App и канал уведомлений доступен.",
+  },
+  {
+    question: "Как возвращать клиентов в заведение?",
+    answer:
+      "Вы можете отправлять уведомления об акциях, скидках и специальных предложениях гостям, которые подписались на уведомления вашего заведения (Web Push и/или Telegram).",
+  },
+  {
+    question: "Можно ли попробовать NFCMENU бесплатно?",
+    answer:
+      "Да. После регистрации вы получаете 14 дней бесплатного пробного периода, чтобы настроить заведение и протестировать сервис.",
+  },
+  {
+    question: "Будет ли у заведения собственное приложение?",
+    answer:
+      "Да. Вы можете оформить приложение с названием, логотипом и меню своего заведения — гости сохраняют его на экран телефона.",
+  },
+  {
+    question: "Можно ли самостоятельно менять меню и цены?",
+    answer:
+      "Да. В личном кабинете владельца можно редактировать меню, фотографии, цены и доступность блюд без программистов.",
+  },
+  {
+    question: "Нужен ли отдельный сайт?",
+    answer:
+      "Нет. NFCMENU предоставляет собственную страницу заведения с меню и возможностью оформления заказов.",
+  },
+  {
+    question: "Сложно ли подключить NFCMENU?",
+    answer:
+      "Зарегистрируйте заведение, добавьте меню и при необходимости подключите каналы приёма заказов — кассу, Telegram Mini App и уведомления.",
+  },
+] as const;
+
+const howItWorks = [
+  {
+    step: "01",
+    title: "Зарегистрируйте заведение",
+    text: "Создайте личный кабинет и получите 14 дней бесплатного доступа к NFCMENU.",
+    icon: UserPlus,
+  },
+  {
+    step: "02",
+    title: "Настройте под свой бренд",
+    text: "Добавьте логотип, фотографии, меню, цены и оформление через кабинет владельца.",
+    icon: Palette,
+  },
+  {
+    step: "03",
+    title: "Разместите QR-код",
+    text: "Разместите QR-код на столах, у кассы или на рекламных материалах. Гости смогут открыть меню и оформить заказ со своего телефона.",
     icon: QrCode,
   },
   {
-    step: "3",
-    title: "Принимаете заказы",
-    text: "Клиенты оформляют заказы, сохраняют приложение на экран и заказывают снова.",
+    step: "04",
+    title: "Принимайте заказы и возвращайте гостей",
+    text: "Принимайте заказы через кассу, уведомляйте гостей о готовности и отправляйте специальные предложения подписанным клиентам.",
     icon: ShoppingBag,
   },
 ];
@@ -153,19 +195,18 @@ export default function Home() {
         <main>
           <section>
             <div className="home-shell">
-              <h1 className="home-h1">Своё приложение, прямые заказы и больше повторных продаж</h1>
+              <h1 className="home-h1">Не теряйте клиентов из-за очередей. Возвращайте их уведомлениями.</h1>
               <p className="home-lead">
-                Принимайте заказы напрямую без комиссии NFCMENU, управляйте ими через приложение кассира и возвращайте
-                клиентов с помощью PUSH-рассылок об акциях и специальных предложениях. Всё в одном сервисе под вашим
-                брендом.
+                Собственное приложение для вашего заведения. Принимайте заказы заранее, уведомляйте о готовности и
+                возвращайте гостей акциями — без комиссий с заказов.
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 <Link href="/try" className="home-cta home-btn">
-                  Попробовать бесплатно — 14 дней
+                  Попробовать 14 дней бесплатно
                 </Link>
-                <a href="#tariffs" className="home-btn home-btn-ghost">
-                  Выбрать тариф
-                </a>
+                <Link href={restaurantExample.href} className="home-btn home-btn-ghost">
+                  Посмотреть демо
+                </Link>
               </div>
             </div>
           </section>
@@ -185,10 +226,9 @@ export default function Home() {
 
           <section id="advantages" className="scroll-mt-20 border-t border-line">
             <div className="home-shell">
-              <h2 className="home-h2">Цифровая инфраструктура вашего бизнеса</h2>
+              <h2 className="home-h2">8 возможностей для вашего бизнеса</h2>
               <p className="home-lead mt-4 max-w-3xl">
-                Не просто QR-меню — готовый контур: сайт для клиентов, кабинет владельца, приложение кассира, заказы и
-                уведомления.
+                От собственного сайта и приложения до приёма заказов и возвращения гостей — всё в одном сервисе.
               </p>
               <ul className="home-section-gap home-grid-2">
                 {advantages.map((item) => {
@@ -214,7 +254,10 @@ export default function Home() {
           <section id="how" className="scroll-mt-20 border-t border-line">
             <div className="home-shell">
               <h2 className="home-h2">Как это работает</h2>
-              <ol className="home-section-gap home-grid-3">
+              <p className="home-lead mt-4 max-w-3xl">
+                От регистрации до первого заказа — всего 4 шага.
+              </p>
+              <ol className="home-section-gap home-grid-2">
                 {howItWorks.map((item) => {
                   const Icon = item.icon;
                   return (
@@ -231,57 +274,10 @@ export default function Home() {
                   );
                 })}
               </ol>
-            </div>
-          </section>
-
-          <section id="why" className="scroll-mt-20 border-t border-line">
-            <div className="home-shell">
-              <h2 className="home-h2">Давайте спросим у ИИ, сколько стоит сделать подобный сайт</h2>
-
-              <div className="home-section-gap grid gap-4 lg:grid-cols-[minmax(0,520px)_minmax(0,1fr)] lg:items-stretch lg:gap-4">
-                <figure className="home-card mx-auto w-full max-w-[520px] overflow-hidden p-0 lg:mx-0 lg:max-w-none">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src="/home/ai-site-cost-dialog.png"
-                    alt="Диалог с ИИ: создание сайта-витрины от 15 000 до 250 000 ₽, ежемесячная поддержка от 1 000 до 15 000 ₽"
-                    className="block h-auto w-full max-w-full"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </figure>
-
-                <div className="flex min-h-0 flex-col gap-4 lg:h-full">
-                  <div className="home-card flex flex-1 flex-col">
-                    <h3 className="home-h3">А после создания сайта придётся платить каждый месяц:</h3>
-                    <ul className="mt-5 space-y-3 text-[15px] leading-6 text-foreground">
-                      <li className="flex gap-3">
-                        <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                        <span>
-                          Хостинг — <span className="font-semibold">500–1 000 ₽/мес.</span>
-                        </span>
-                      </li>
-                      <li className="flex gap-3">
-                        <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                        <span>
-                          Изменение содержания сайта — ещё{" "}
-                          <span className="font-semibold">500–1 000 ₽/мес.</span>
-                        </span>
-                      </li>
-                    </ul>
-                    <p className="home-body mt-5 lg:mt-auto lg:pt-6">
-                      Изменения содержания включают добавление позиций, изменение цен, создание категорий, изменение
-                      иконки приложения и другие правки информации и оформления.
-                    </p>
-                  </div>
-
-                  <div className="home-card-accent">
-                    <p className="home-label text-accent">С NFCMENU всё проще</p>
-                    <p className="home-h3 mt-3">
-                      Сайт, личный кабинет и самостоятельное управление содержанием — за{" "}
-                      <span className="text-accent">990 ₽/мес.</span>
-                    </p>
-                  </div>
-                </div>
+              <div className="mt-8">
+                <Link href="/try" className="home-cta home-btn">
+                  Попробовать 14 дней бесплатно
+                </Link>
               </div>
             </div>
           </section>
@@ -413,6 +409,22 @@ export default function Home() {
                     </HomePurchaseButton>
                   </div>
                 </article>
+              </div>
+            </div>
+          </section>
+
+          <section id="faq" className="scroll-mt-20 border-t border-line">
+            <div className="home-shell">
+              <h2 className="home-h2">Частые вопросы</h2>
+              <p className="home-lead mt-4 max-w-3xl">Всё, что нужно знать перед подключением</p>
+              <HomeFaq items={homeFaqItems} />
+              <div className="home-faq-cta">
+                <p className="home-h3">Готовы подключить своё заведение?</p>
+                <div className="mt-5">
+                  <Link href="/try" className="home-cta home-btn">
+                    Попробовать бесплатно 14 дней
+                  </Link>
+                </div>
               </div>
             </div>
           </section>

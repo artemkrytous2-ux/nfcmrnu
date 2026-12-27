@@ -248,10 +248,13 @@ export default function Home() {
                 Собственное приложение для вашего заведения. Принимайте заказы заранее, уведомляйте о готовности и
                 возвращайте гостей акциями — без комиссий с заказов.
               </p>
-              <div className="mt-6 flex flex-col gap-3 sm:mt-8 sm:flex-row sm:flex-wrap">
+              <div className="mt-6 flex flex-col gap-3 sm:mt-8 sm:flex-row sm:flex-wrap sm:items-center">
                 <Link href="/try" className="home-cta home-btn">
                   Попробовать 14 дней бесплатно
                 </Link>
+                <HomePurchaseButton offerCode="site_setup_1790" className="home-btn home-btn-ghost">
+                  Заказать под ключ — 1 790 ₽
+                </HomePurchaseButton>
               </div>
             </div>
           </section>
@@ -315,6 +318,41 @@ export default function Home() {
             </div>
           </section>
 
+          <section id="savings" className="scroll-mt-20 border-t border-line">
+            <div className="home-shell">
+              <h2 className="home-h2">Сколько вы сэкономите?</h2>
+              <div className="home-section-gap home-card min-w-0">
+                <p className="home-body">
+                  Создание собственного приложения или Telegram-бота для заказов с аналогичным
+                  функционалом:
+                </p>
+                <ul className="mt-4 space-y-2 text-[15px] leading-6 text-foreground">
+                  <li className="flex gap-3">
+                    <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-muted" aria-hidden="true" />
+                    <span>
+                      Разработка — от <span className="font-semibold">25 000 ₽</span>
+                    </span>
+                  </li>
+                  <li className="flex gap-3">
+                    <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-muted" aria-hidden="true" />
+                    <span>
+                      Хостинг и редактирование сайта — до{" "}
+                      <span className="font-semibold">1 500 ₽</span> в месяц
+                    </span>
+                  </li>
+                </ul>
+                <div className="mt-5 rounded-2xl border border-accent/35 bg-accent/10 px-4 py-4">
+                  <p className="text-[15px] font-semibold leading-6 text-foreground">
+                    С NFCMENU — <span className="text-accent">1 790 ₽</span>
+                  </p>
+                  <p className="mt-1.5 text-sm leading-5 text-muted">
+                    Настройка под ключ + 30 дней подписки.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <section id="tariffs" className="scroll-mt-20 border-t border-line">
             <div className="home-shell">
               <h2 className="home-h2">Тарифы</h2>
@@ -372,29 +410,33 @@ export default function Home() {
               <div className="home-section-gap grid grid-cols-1 gap-4 sm:gap-5">
                 <article className="home-card flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between sm:gap-8">
                   <div className="min-w-0 flex-1">
-                    <h3 className="home-h3">Полное оформление под ключ</h3>
+                    <h3 className="home-h3">Настройка под ключ</h3>
                     <ul className="mt-4 space-y-2 text-[15px] leading-6 text-foreground">
                       <li className="flex gap-3">
                         <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                        <span>Полное оформление страницы заведения</span>
+                        <span>Настройка приложения заведения</span>
                       </li>
                       <li className="flex gap-3">
                         <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                        <span>Добавление до 20 блюд</span>
+                        <span>Заполнение меню — до 20 блюд</span>
                       </li>
                       <li className="flex gap-3">
                         <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                        <span>Персонализированные QR-флаеры для маркетинга</span>
+                        <span>Оформление под заведение</span>
+                      </li>
+                      <li className="flex gap-3">
+                        <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                        <span>30 дней подписки NFCMENU в подарок</span>
                       </li>
                     </ul>
                   </div>
                   <div className="flex w-full shrink-0 flex-col items-stretch gap-3 sm:w-auto sm:items-end sm:text-right">
                     <p>
-                      <span className="home-price block text-[2rem] sm:text-[2.25rem]">1 490 ₽</span>
+                      <span className="home-price block text-[2rem] sm:text-[2.25rem]">1 790 ₽</span>
                       <span className="home-body mt-1.5 block min-h-[1.5rem]">разовая оплата</span>
                     </p>
                     <HomePurchaseButton
-                      offerCode="site_setup_1490"
+                      offerCode="site_setup_1790"
                       className="home-cta home-btn w-full sm:w-auto"
                     >
                       Заказать

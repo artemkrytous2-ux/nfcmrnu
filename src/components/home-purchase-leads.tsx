@@ -13,7 +13,9 @@ import {
 } from "react";
 import {
   HOME_PURCHASE_TELEGRAM_BUTTON_LABEL,
+  SITE_SETUP_OFFER_DETAILS,
   homePurchaseTelegramHref,
+  isSiteSetupOfferCode,
   resolveHomePurchaseOffer,
   type HomePurchaseOfferCode,
 } from "@/lib/home-purchase-offers";
@@ -203,10 +205,15 @@ function HomePurchaseLeadModal({
             <p className="mt-4 rounded-2xl border border-line bg-background px-4 py-3 text-sm text-foreground">
               <span className="font-semibold">{offer.title}</span>
               <span className="text-muted"> · {offer.amountRub.toLocaleString("ru-RU")} ₽</span>
-              {offerCode === "site_setup_1490" ? (
-                <span className="mt-2 block text-[13px] leading-5 text-muted">
-                  Разовая оплата, отдельно от подписки. Перенос до 20 блюд; свыше 20 — индивидуальный расчёт.
-                </span>
+              {isSiteSetupOfferCode(offerCode) ? (
+                <ul className="mt-3 grid gap-1.5 text-[13px] leading-5 text-muted">
+                  {SITE_SETUP_OFFER_DETAILS.map((line) => (
+                    <li key={line} className="flex gap-2">
+                      <span className="mt-[0.45em] h-1 w-1 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                      <span>{line}</span>
+                    </li>
+                  ))}
+                </ul>
               ) : null}
               {offerCode === "nfc_sticker_690" ? (
                 <span className="mt-2 block text-[13px] leading-5 text-muted">

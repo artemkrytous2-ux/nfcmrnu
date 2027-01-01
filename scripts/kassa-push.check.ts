@@ -70,7 +70,8 @@ assert(
 );
 assert(server.includes("nudgeKassaOrderPushAfterSubscribe"), "nudge after subscribe");
 assert(!server.includes("worker.stop_no_recipients"), "do not terminal-stop on empty recipients");
-assert(server.includes("url: openPath"), "payload url");
+assert(server.includes("url: kassaPath"), "payload url kassa only");
+assert(!server.includes("/admin?order="), "no admin deep link in worker payload");
 assert(server.includes("code"), "short code in payload");
 assert(!/customer_phone|customer_name|product_name/.test(server), "no PII columns in send path");
 assert(!/"comment"/.test(server), "no comment field in payload");
@@ -145,9 +146,10 @@ const statusRoute = read("src/app/api/kassa/push/status/route.ts");
 assert(statusRoute.includes("requireKassaCashierRequest"), "status authz");
 assert(statusRoute.includes("cashier_push_subscriptions"), "status reads subs");
 
-assert(server.includes("loadOwnerSubscriptions"), "fan-out to owner subs");
-assert(server.includes("owner_order_push_subscriptions"), "owner table");
-assert(server.includes('kind: "owner"') || server.includes('kind: "cashier"'), "sub kinds");
+assert(!server.includes("loadOwnerSubscriptions(admin"), "no owner fan-out");
+assert(server.includes("loadActiveSubscriptions(admin"), "cashier fan-out intact");
+assert(server.includes("owner_order_push_subscriptions"), "owner table helpers may remain");
+assert(server.includes('kind: "cashier"') || server.includes('audience: "cashier"'), "cashier kind");
 
 const mig88 = read("supabase/safe-migrations/88-owner-order-push.sql");
 assert(mig88.includes("owner_order_push_subscriptions"), "mig 88 table");
@@ -157,13 +159,14 @@ assert(!mig88.includes("telegram_order_notification"), "mig 88 no telegram");
 const ownerClient = read("src/lib/owner-push-client.ts");
 assert(ownerClient.includes("/admin/sw.js"), "owner admin SW");
 assert(ownerClient.includes('ADMIN_SW_URL = "/admin/sw.js"'), "owner registers admin SW only");
+assert(ownerClient.includes("unsubscribeOwnerPush"), "owner can unsubscribe");
 assert(!ownerClient.includes('register("/kassa/sw.js"'), "owner does not register kassa SW");
 assert(!ownerClient.includes('register("/sw.js"'), "owner does not register guest SW");
 
 const adminSw = read("public/admin/sw.js");
-assert(adminSw.includes("nfcmenu-owner-order"), "owner notification tag");
-assert(adminSw.includes("pushsubscriptionchange"), "owner sub rotation");
-assert(adminSw.includes("icon:"), "owner icon");
+assert(!adminSw.includes("showNotification"), "admin SW silent on push");
+assert(!adminSw.includes("nfcmenu-owner-order"), "admin SW no owner order tags");
+assert(adminSw.includes("pushsubscriptionchange"), "admin SW clears leftover subs");
 assert(!adminSw.includes("ВАШ ЗАКАЗ ГОТОВ"), "owner sw not guest copy");
 assert(!adminSw.includes("venue_marketing"), "owner sw not marketing");
 

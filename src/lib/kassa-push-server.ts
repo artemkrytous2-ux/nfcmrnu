@@ -403,11 +403,11 @@ async function processOneJob(admin: SupabaseClient, job: OutboxJob): Promise<Job
     return { outcome: "stopped", delivered: 0, gone: 0 };
   }
 
-  const cashierSubs = await loadActiveSubscriptions(admin, job.businessId);
-  const ownerSubs = await loadOwnerSubscriptions(admin, job.businessId);
-  const subs = [...cashierSubs, ...ownerSubs];
+  // Cashier /kassa push only — owner cabinet must not receive new-order Web Push
+  // (avoids duplicate alerts when the same phone has both apps).
+  const subs = await loadActiveSubscriptions(admin, job.businessId);
   if (subs.length === 0) {
-    // Keep reminding while status=new: cashier/owner may enable push later.
+    // Keep reminding while status=new: cashier may enable push later.
     // Stop only when order leaves new (trigger + status re-check above/below).
     const { data: rescheduled } = await admin.rpc("mark_cashier_order_push_reschedule", {
       p_job_id: job.jobId,
@@ -428,19 +428,17 @@ async function processOneJob(admin: SupabaseClient, job: OutboxJob): Promise<Job
   const code = shortOrderCode(job.orderId);
   // No name/phone/comment/items — navigation + short code only.
   const kassaPath = `/kassa/?order=${encodeURIComponent(job.orderId)}`;
-  const adminPath = `/admin?order=${encodeURIComponent(job.orderId)}`;
 
   let delivered = 0;
   let gone = 0;
   let softFail = false;
 
   for (const sub of subs) {
-    const openPath = sub.kind === "owner" ? adminPath : kassaPath;
     const payload = JSON.stringify({
-      url: openPath,
+      url: kassaPath,
       orderId: job.orderId,
       code,
-      audience: sub.kind,
+      audience: "cashier",
     });
 
     const sendResult = await sendWithTransientRetries({
@@ -456,9 +454,10 @@ async function processOneJob(admin: SupabaseClient, job: OutboxJob): Promise<Job
     }
 
     if (sendResult.gone) {
-      const table =
-        sub.kind === "owner" ? "owner_order_push_subscriptions" : "cashier_push_subscriptions";
-      const deleted = await admin.from(table).delete().eq("id", sub.id);
+      const deleted = await admin
+        .from("cashier_push_subscriptions")
+        .delete()
+        .eq("id", sub.id);
       if (!deleted.error) gone += 1;
       logKassaPush("send.gone", {
         subscriptionId: shortId(sub.id),

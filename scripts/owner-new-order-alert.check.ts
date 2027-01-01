@@ -1,5 +1,5 @@
 /**
- * Contract checks for owner cabinet new-order alerts + Web Push (no DB writes).
+ * Contract checks: owner cabinet has no new-order alerts/push; kassa/guest intact.
  * Run: npx --yes tsx scripts/owner-new-order-alert.check.ts
  */
 import { readFileSync } from "fs";
@@ -24,19 +24,15 @@ assert(server.includes("createServiceRoleClient"), "service role list");
 assert(!server.includes("customer_phone"), "no phone in owner summary");
 
 const ui = read("src/components/owner-new-order-alert.tsx");
-assert(ui.includes("/api/owner/orders/new"), "polls owner API");
+assert(/\bunsubscribeOwnerPush\s*\(/.test(ui), "cleans leftover owner push");
+assert(!/\bsubscribeOwnerPush\s*\(/.test(ui), "no owner push enable call");
+assert(!ui.includes("Новый заказ"), "no owner popup copy");
 assert(!ui.includes("playStaffOrderAlertSound"), "no owner sound playback");
 assert(!ui.includes("StaffSoundEnableButton"), "no owner sound button");
-assert(!ui.includes("staff-order-alert-sound"), "no owner sound import");
-assert(ui.includes("/kassa/?order="), "kassa deep link");
-assert(ui.includes("subscribeOwnerPush"), "owner push enable");
-assert(ui.includes("unsubscribeOwnerPush"), "owner push disable");
-assert(ui.includes("подтверждены на сервере"), "verified active only");
-assert(!ui.includes("requireKassa"), "no cashier gate");
+assert(ui.includes("return null"), "renders nothing");
 
 const pushServer = read("src/lib/owner-push-server.ts");
-assert(pushServer.includes("owner_order_push_subscriptions"), "owner subs table");
-assert(pushServer.includes("nudgeKassaOrderPushAfterSubscribe"), "nudge outbox");
+assert(pushServer.includes("owner_order_push_subscriptions"), "owner subs table kept for DELETE");
 assert(pushServer.includes("assertOwnerBusiness") || pushServer.includes("owner_id"), "ownership");
 
 const subRoute = read("src/app/api/owner/push/subscribe/route.ts");
@@ -44,7 +40,7 @@ assert(subRoute.includes("requireUserRequest"), "owner auth");
 assert(!subRoute.includes("requireKassaCashierRequest"), "not cashier");
 
 const admin = read("src/components/admin-panel.tsx");
-assert(admin.includes("OwnerNewOrderAlert"), "mounted in cabinet");
+assert(admin.includes("OwnerNewOrderAlert"), "cleanup still mounted in cabinet");
 
 const kassaUi = read("src/components/kassa-orders.tsx");
 assert(kassaUi.includes("newOrderAlert"), "kassa visual alert intact");
@@ -52,6 +48,16 @@ assert(!kassaUi.includes("playStaffOrderAlertSound"), "kassa in-app sound remove
 const kassaOptin = read("src/components/kassa-push-optin.tsx");
 assert(kassaOptin.includes("subscribeKassaPush"), "kassa push intact");
 assert(!kassaOptin.includes("StaffSoundEnableButton"), "kassa sound button removed");
+
+const worker = read("src/lib/kassa-push-server.ts");
+assert(!worker.includes("loadOwnerSubscriptions(admin"), "worker does not fan-out to owner");
+assert(worker.includes("loadActiveSubscriptions(admin"), "worker still sends cashier push");
+assert(worker.includes('audience: "cashier"'), "payload audience cashier only");
+
+const adminSw = read("public/admin/sw.js");
+assert(!adminSw.includes("showNotification"), "admin SW shows no notifications");
+assert(!adminSw.includes("nfcmenu-owner-order"), "admin SW no owner order tags");
+assert(adminSw.includes("push"), "admin SW still handles push events");
 
 const guestPush = read("src/lib/guest-order-push.ts");
 assert(guestPush.includes("guest_order_push_subscriptions"), "guest push untouched");
@@ -65,5 +71,8 @@ assert(telegram.includes("TELEGRAM_ORDER_NOTIFY_CRON_SECRET"), "telegram worker 
 const guestSw = read("public/sw.js");
 assert(guestSw.includes("ВАШ ЗАКАЗ ГОТОВ"), "guest sw intact");
 assert(!guestSw.includes("nfcmenu-owner-order"), "guest sw not owner tags");
+
+const kassaSw = read("public/kassa/sw.js");
+assert(kassaSw.includes("showNotification"), "kassa SW still notifies");
 
 console.log("owner-new-order-alert.check: OK");

@@ -14,7 +14,6 @@ import {
   type KassaPushFailReason,
 } from "@/lib/kassa-push-client";
 import { getKassaAccessToken } from "@/lib/kassa-session";
-import { StaffSoundEnableButton } from "@/components/staff-sound-enable-button";
 
 type Props = {
   enabled: boolean;
@@ -163,16 +162,11 @@ export function KassaPushOptIn({ enabled }: Props) {
   };
 
   if (!enabled || ui === "hidden" || ui === "checking") {
-    return (
-      <div className="mt-4">
-        <StaffSoundEnableButton />
-      </div>
-    );
+    return null;
   }
 
   return (
-    <div className="mt-4 grid gap-3">
-      <StaffSoundEnableButton />
+    <div className="mt-4">
       <div className="rounded-2xl border border-accent/30 bg-card px-4 py-3">
         <p className="text-sm font-semibold text-foreground">Новые заказы на телефон</p>
         <p className="mt-1 text-sm leading-5 text-muted">

@@ -3,12 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getSupabase } from "@/lib/supabase";
 import {
-  armStaffOrderAlertSoundUnlock,
-  playStaffOrderAlertSound,
-  unlockStaffOrderAlertSound,
-} from "@/lib/staff-order-alert-sound";
-import { StaffSoundEnableButton } from "@/components/staff-sound-enable-button";
-import {
   getOwnerPushStatus,
   listenOwnerPushSubscriptionChange,
   ownerPushFailMessage,
@@ -117,7 +111,6 @@ export function OwnerNewOrderAlert() {
       if (newest) {
         dismissedIdsRef.current.delete(newest.id);
         setAlertOrder(newest);
-        playStaffOrderAlertSound();
       }
       return;
     }
@@ -135,7 +128,6 @@ export function OwnerNewOrderAlert() {
   }, [load]);
 
   useEffect(() => {
-    armStaffOrderAlertSoundUnlock();
     const timer = window.setTimeout(() => {
       void load();
       void refreshPush();
@@ -211,8 +203,6 @@ export function OwnerNewOrderAlert() {
 
   return (
     <div className="mt-6 grid gap-3">
-      <StaffSoundEnableButton />
-
       <div className="rounded-2xl border border-accent/30 bg-card px-4 py-3">
         <p className="text-sm font-semibold text-foreground">Фоновые уведомления владельца</p>
         <p className="mt-1 text-sm leading-5 text-muted">
@@ -285,7 +275,6 @@ export function OwnerNewOrderAlert() {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="panel-btn panel-btn-primary inline-flex min-h-11 items-center justify-center px-4 text-sm"
-                onClick={() => unlockStaffOrderAlertSound()}
               >
                 Открыть в Кассе
               </a>
@@ -294,7 +283,6 @@ export function OwnerNewOrderAlert() {
                   type="button"
                   className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line px-3 text-sm font-semibold text-muted"
                   onClick={() => {
-                    unlockStaffOrderAlertSound();
                     dismissedIdsRef.current.add(order.id);
                     setAlertOrder(null);
                   }}

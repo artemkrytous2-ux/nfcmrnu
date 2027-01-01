@@ -169,7 +169,8 @@ assert(!adminSw.includes("venue_marketing"), "owner sw not marketing");
 
 const optinFull = read("src/components/kassa-push-optin.tsx");
 assert(optinFull.includes("подтверждены на сервере"), "enabled only when verified");
-assert(optinFull.includes("StaffSoundEnableButton"), "sound enable CTA");
+assert(!optinFull.includes("StaffSoundEnableButton"), "no in-app sound CTA");
+assert(!optinFull.includes("staff-order-alert-sound"), "no sound import in opt-in");
 assert(optinFull.includes("Исправить"), "broken subscription repair");
 
 const gate = read("src/components/kassa-gate.tsx");
@@ -178,10 +179,11 @@ assert(gate.includes("KassaPushOptIn"), "opt-in in ready");
 
 const ordersUi = read("src/components/kassa-orders.tsx");
 assert(ordersUi.includes("highlightId"), "deep link highlight");
-assert(ordersUi.includes("playStaffOrderAlertSound"), "in-app new-order sound");
+assert(!ordersUi.includes("playStaffOrderAlertSound"), "no in-app new-order sound");
+assert(!ordersUi.includes("staff-order-alert-sound"), "no sound import in orders");
 assert(ordersUi.includes("visibilitychange"), "refresh on wake/focus");
 assert(ordersUi.includes("online"), "refresh on reconnect");
-assert(ordersUi.includes("knownNewIdsRef"), "sound once per new id");
+assert(ordersUi.includes("knownNewIdsRef"), "alert once per new id");
 assert(ordersUi.includes("newOrderAlert"), "visual new-order alert");
 
 assert(sw.includes("requireInteraction: true"), "push stays visible");

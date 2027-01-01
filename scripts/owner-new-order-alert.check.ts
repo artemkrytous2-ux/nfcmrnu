@@ -25,11 +25,12 @@ assert(!server.includes("customer_phone"), "no phone in owner summary");
 
 const ui = read("src/components/owner-new-order-alert.tsx");
 assert(ui.includes("/api/owner/orders/new"), "polls owner API");
-assert(ui.includes("playStaffOrderAlertSound"), "sound");
+assert(!ui.includes("playStaffOrderAlertSound"), "no owner sound playback");
+assert(!ui.includes("StaffSoundEnableButton"), "no owner sound button");
+assert(!ui.includes("staff-order-alert-sound"), "no owner sound import");
 assert(ui.includes("/kassa/?order="), "kassa deep link");
 assert(ui.includes("subscribeOwnerPush"), "owner push enable");
 assert(ui.includes("unsubscribeOwnerPush"), "owner push disable");
-assert(ui.includes("StaffSoundEnableButton"), "sound button");
 assert(ui.includes("подтверждены на сервере"), "verified active only");
 assert(!ui.includes("requireKassa"), "no cashier gate");
 
@@ -45,9 +46,12 @@ assert(!subRoute.includes("requireKassaCashierRequest"), "not cashier");
 const admin = read("src/components/admin-panel.tsx");
 assert(admin.includes("OwnerNewOrderAlert"), "mounted in cabinet");
 
-const sound = read("src/lib/staff-order-alert-sound.ts");
-assert(sound.includes("AudioContext"), "web audio");
-assert(sound.includes("armStaffOrderAlertSoundUnlock"), "gesture unlock");
+const kassaUi = read("src/components/kassa-orders.tsx");
+assert(kassaUi.includes("newOrderAlert"), "kassa visual alert intact");
+assert(!kassaUi.includes("playStaffOrderAlertSound"), "kassa in-app sound removed");
+const kassaOptin = read("src/components/kassa-push-optin.tsx");
+assert(kassaOptin.includes("subscribeKassaPush"), "kassa push intact");
+assert(!kassaOptin.includes("StaffSoundEnableButton"), "kassa sound button removed");
 
 const guestPush = read("src/lib/guest-order-push.ts");
 assert(guestPush.includes("guest_order_push_subscriptions"), "guest push untouched");

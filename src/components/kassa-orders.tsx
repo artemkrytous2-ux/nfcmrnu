@@ -10,11 +10,6 @@ import {
 } from "react";
 import { getKassaAccessToken } from "@/lib/kassa-session";
 import type { GuestOrderStatus } from "@/lib/guest-order-session";
-import {
-  armStaffOrderAlertSoundUnlock,
-  playStaffOrderAlertSound,
-  unlockStaffOrderAlertSound,
-} from "@/lib/staff-order-alert-sound";
 
 const POLL_MS = 4000;
 const FETCH_LIMIT = 80;
@@ -102,7 +97,7 @@ export function KassaOrders({
     id: string;
     code: string;
   } | null>(null);
-  /** null = not primed (first successful snapshot → no sound). */
+  /** null = not primed (first successful snapshot → no alert). */
   const knownNewIdsRef = useRef<Set<string> | null>(null);
   const loadListRef = useRef<(opts?: { quiet?: boolean }) => Promise<void>>(
     async () => undefined,
@@ -259,7 +254,6 @@ export function KassaOrders({
   }, [loadList]);
 
   useEffect(() => {
-    armStaffOrderAlertSoundUnlock();
     const timer = window.setTimeout(() => {
       void loadList();
     }, 0);
@@ -334,7 +328,6 @@ export function KassaOrders({
 
     setNewOrderAlert({ id: newest.id, code: newest.code || shortCode(newest.id) });
     setHighlightId(newest.id);
-    playStaffOrderAlertSound();
   }, [allOrders, loading]);
 
   // Deep link: keep «Все» so the order stays visible after status changes; jump to tab only for focus.
@@ -530,7 +523,6 @@ export function KassaOrders({
                 type="button"
                 className="panel-btn panel-btn-primary inline-flex min-h-11 items-center justify-center px-4 text-sm"
                 onClick={() => {
-                  unlockStaffOrderAlertSound();
                   setFilter("new");
                   setExpandedId(newOrderAlert.id);
                   setHighlightId(newOrderAlert.id);
@@ -543,7 +535,6 @@ export function KassaOrders({
                 type="button"
                 className="inline-flex min-h-11 items-center justify-center rounded-xl border border-rose-200/40 px-3 text-sm font-semibold text-rose-50"
                 onClick={() => {
-                  unlockStaffOrderAlertSound();
                   setNewOrderAlert(null);
                 }}
               >

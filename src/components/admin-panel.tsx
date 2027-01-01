@@ -9,6 +9,7 @@ import {
   LazyOwnerMessages,
   LazyOwnerNotifications,
 } from "@/components/owner-admin-lazy";
+import { OwnerNewOrderAlert } from "@/components/owner-new-order-alert";
 import { OwnerBillingBar, OwnerSubscriptionSection } from "@/components/owner-billing-bar";
 import {
   panelBtnAccentOutlineClass,
@@ -945,6 +946,8 @@ function MenuEditor({
             </div>
           ) : null}
         </section>
+
+        <OwnerNewOrderAlert />
 
         <LazyOwnerMessages />
 

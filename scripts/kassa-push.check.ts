@@ -64,7 +64,12 @@ assert(server.includes("mark_cashier_order_push_reschedule"), "worker reschedule
 assert(server.includes("loadOrderStatusForJob"), "status re-check");
 assert(server.includes('orderStatus !== "new"'), "stop when not new before send");
 assert(server.includes("statusAfter !== \"new\"") || server.includes("statusAfter !== 'new'"), "stop after send if left new");
-assert(server.includes("stop_no_recipients") || server.includes("No subscribers"), "no infinite empty fan-out");
+assert(
+  server.includes("worker.wait_no_recipients") && server.includes("mark_cashier_order_push_reschedule"),
+  "no recipients → reschedule while still new (late subscribe)",
+);
+assert(server.includes("nudgeKassaOrderPushAfterSubscribe"), "nudge after subscribe");
+assert(!server.includes("worker.stop_no_recipients"), "do not terminal-stop on empty recipients");
 assert(server.includes("url: openPath"), "payload url");
 assert(server.includes("code"), "short code in payload");
 assert(!/customer_phone|customer_name|product_name/.test(server), "no PII columns in send path");
@@ -101,6 +106,10 @@ assert(sw.includes("/kassa/?order="), "opens order deep link under /kassa");
 assert(sw.includes("renotify: true"), "renotify for reminds");
 assert(!sw.includes("ВАШ ЗАКАЗ ГОТОВ"), "not guest copy");
 assert(sw.includes('scope `/kassa/`') || sw.includes("/kassa/"), "sw documents kassa scope");
+assert(sw.includes("icon:"), "android icon");
+assert(sw.includes("badge:"), "android badge");
+assert(sw.includes("pushsubscriptionchange"), "subscription rotation");
+assert(sw.includes("kassa-push-subscription-change"), "notify clients on rotate");
 
 const guestSw = read("public/sw.js");
 assert(guestSw.includes("ВАШ ЗАКАЗ ГОТОВ"), "guest sw title");
@@ -125,6 +134,43 @@ assert(optin.includes("subscribeKassaPush"), "subscribe helper");
 const client = read("src/lib/kassa-push-client.ts");
 assert(client.includes("Notification.requestPermission"), "permission after gesture");
 assert(client.includes("unsubscribeKassaPush"), "logout unsubscribe");
+assert(client.includes("ensureKassaServiceWorkerRegistration"), "explicit kassa SW");
+assert(client.includes("/kassa/sw.js"), "kassa sw url");
+assert(client.includes("getRegistration(KASSA_SW_SCOPE)"), "scope-bound registration");
+assert(!client.includes("navigator.serviceWorker.ready"), "no generic ready (guest race)");
+assert(client.includes("getKassaPushStatus"), "status before claiming enabled");
+assert(client.includes("/api/kassa/push/status"), "server status check");
+
+const statusRoute = read("src/app/api/kassa/push/status/route.ts");
+assert(statusRoute.includes("requireKassaCashierRequest"), "status authz");
+assert(statusRoute.includes("cashier_push_subscriptions"), "status reads subs");
+
+assert(server.includes("loadOwnerSubscriptions"), "fan-out to owner subs");
+assert(server.includes("owner_order_push_subscriptions"), "owner table");
+assert(server.includes('kind: "owner"') || server.includes('kind: "cashier"'), "sub kinds");
+
+const mig88 = read("supabase/safe-migrations/88-owner-order-push.sql");
+assert(mig88.includes("owner_order_push_subscriptions"), "mig 88 table");
+assert(!mig88.includes("guest_order_push"), "mig 88 no guest");
+assert(!mig88.includes("telegram_order_notification"), "mig 88 no telegram");
+
+const ownerClient = read("src/lib/owner-push-client.ts");
+assert(ownerClient.includes("/admin/sw.js"), "owner admin SW");
+assert(ownerClient.includes('ADMIN_SW_URL = "/admin/sw.js"'), "owner registers admin SW only");
+assert(!ownerClient.includes('register("/kassa/sw.js"'), "owner does not register kassa SW");
+assert(!ownerClient.includes('register("/sw.js"'), "owner does not register guest SW");
+
+const adminSw = read("public/admin/sw.js");
+assert(adminSw.includes("nfcmenu-owner-order"), "owner notification tag");
+assert(adminSw.includes("pushsubscriptionchange"), "owner sub rotation");
+assert(adminSw.includes("icon:"), "owner icon");
+assert(!adminSw.includes("ВАШ ЗАКАЗ ГОТОВ"), "owner sw not guest copy");
+assert(!adminSw.includes("venue_marketing"), "owner sw not marketing");
+
+const optinFull = read("src/components/kassa-push-optin.tsx");
+assert(optinFull.includes("подтверждены на сервере"), "enabled only when verified");
+assert(optinFull.includes("StaffSoundEnableButton"), "sound enable CTA");
+assert(optinFull.includes("Исправить"), "broken subscription repair");
 
 const gate = read("src/components/kassa-gate.tsx");
 assert(gate.includes("unsubscribeKassaPush"), "logout removes sub");
@@ -132,6 +178,14 @@ assert(gate.includes("KassaPushOptIn"), "opt-in in ready");
 
 const ordersUi = read("src/components/kassa-orders.tsx");
 assert(ordersUi.includes("highlightId"), "deep link highlight");
+assert(ordersUi.includes("playStaffOrderAlertSound"), "in-app new-order sound");
+assert(ordersUi.includes("visibilitychange"), "refresh on wake/focus");
+assert(ordersUi.includes("online"), "refresh on reconnect");
+assert(ordersUi.includes("knownNewIdsRef"), "sound once per new id");
+assert(ordersUi.includes("newOrderAlert"), "visual new-order alert");
+
+assert(sw.includes("requireInteraction: true"), "push stays visible");
+assert(sw.includes("vibrate"), "push vibrate");
 
 const owner = read("src/lib/cashier-owner-server.ts");
 assert(owner.includes("deleteAllKassaPushSubscriptionsForCashier"), "disable also deletes subs");

@@ -3,12 +3,14 @@
  * Registered with scope `/kassa/` only (does not control `/`, `/m/*`, `/admin`).
  * Cache namespace: nfcmenu-kassa-*. Never caches /api/* or auth/order payloads.
  */
-const STATIC_CACHE = "nfcmenu-kassa-static-v2";
+const STATIC_CACHE = "nfcmenu-kassa-static-v3";
 const CURRENT_CACHES = new Set([STATIC_CACHE]);
 const KASSA_HOME = "/kassa/";
 const OFFLINE_URL = "/kassa-offline.html";
+const ICON_192 = "/icons/icon-192.png";
+const ICON_512 = "/icons/icon-512.png";
 
-const PRECACHE = [OFFLINE_URL, "/icons/icon-180.png", "/icons/icon-192.png", "/icons/icon-512.png"];
+const PRECACHE = [OFFLINE_URL, "/icons/icon-180.png", ICON_192, ICON_512];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -74,6 +76,14 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(openOrFocusKassaClient(targetUrl));
 });
 
+/**
+ * FCM/Android may rotate the subscription. Resubscribe on this registration only
+ * (`/kassa/sw.js`) and ask open clients to re-save with auth.
+ */
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(handleKassaPushSubscriptionChange(event));
+});
+
 async function handleKassaPushEvent(event) {
   const title = "Новый заказ";
   let body = "Откройте кассу";
@@ -98,13 +108,86 @@ async function handleKassaPushEvent(event) {
 
   if (code) body = `#${code}`;
 
+  const iconUrl = new URL(ICON_192, self.location.origin).href;
+  const badgeUrl = new URL(ICON_192, self.location.origin).href;
+
   await self.registration.showNotification(title, {
     body,
     data: { url },
     lang: "ru",
     renotify: true,
+    requireInteraction: true,
+    vibrate: [200, 100, 200],
+    icon: iconUrl,
+    badge: badgeUrl,
     tag: `nfcmenu-kassa-order:${url}`,
   });
+}
+
+async function handleKassaPushSubscriptionChange(event) {
+  let publicKey = "";
+  try {
+    const res = await fetch(new URL("/api/push/vapid-public-key", self.location.origin).href, {
+      cache: "no-store",
+    });
+    const payload = await res.json().catch(() => null);
+    if (res.ok && payload && payload.ok && typeof payload.publicKey === "string") {
+      publicKey = payload.publicKey.trim();
+    }
+  } catch {
+    publicKey = "";
+  }
+
+  if (!publicKey) {
+    await notifyClientsSubscriptionChange(null);
+    return;
+  }
+
+  let subscription = null;
+  try {
+    const applicationServerKey = urlBase64ToUint8Array(publicKey);
+    const options = { userVisibleOnly: true, applicationServerKey };
+    if (event.newSubscription) {
+      subscription = event.newSubscription;
+    } else {
+      subscription = await self.registration.pushManager.subscribe(options);
+    }
+  } catch {
+    subscription = null;
+  }
+
+  await notifyClientsSubscriptionChange(subscription ? subscription.toJSON() : null);
+}
+
+async function notifyClientsSubscriptionChange(subscriptionJson) {
+  const clientsList = await self.clients.matchAll({
+    type: "window",
+    includeUncontrolled: true,
+  });
+  for (const client of clientsList) {
+    try {
+      const clientUrl = new URL(client.url);
+      if (clientUrl.origin !== self.location.origin) continue;
+      if (!clientUrl.pathname.startsWith("/kassa")) continue;
+      client.postMessage({
+        type: "kassa-push-subscription-change",
+        subscription: subscriptionJson,
+      });
+    } catch {
+      // try next
+    }
+  }
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  const output = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    output[i] = raw.charCodeAt(i);
+  }
+  return output;
 }
 
 function resolveKassaNotificationUrl(notification) {

@@ -1,8 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { getKassaAccessToken } from "@/lib/kassa-session";
 import type { GuestOrderStatus } from "@/lib/guest-order-session";
+import {
+  armStaffOrderAlertSoundUnlock,
+  playStaffOrderAlertSound,
+  unlockStaffOrderAlertSound,
+} from "@/lib/staff-order-alert-sound";
 
 const POLL_MS = 4000;
 const FETCH_LIMIT = 80;
@@ -86,6 +98,15 @@ export function KassaOrders({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [actionPendingId, setActionPendingId] = useState<string | null>(null);
+  const [newOrderAlert, setNewOrderAlert] = useState<{
+    id: string;
+    code: string;
+  } | null>(null);
+  /** null = not primed (first successful snapshot → no sound). */
+  const knownNewIdsRef = useRef<Set<string> | null>(null);
+  const loadListRef = useRef<(opts?: { quiet?: boolean }) => Promise<void>>(
+    async () => undefined,
+  );
 
   const applyDeepLinkOrder = useCallback((orderIdRaw: string) => {
     const orderId = orderIdRaw.trim().toLowerCase();
@@ -234,6 +255,11 @@ export function KassaOrders({
   );
 
   useEffect(() => {
+    loadListRef.current = loadList;
+  }, [loadList]);
+
+  useEffect(() => {
+    armStaffOrderAlertSoundUnlock();
     const timer = window.setTimeout(() => {
       void loadList();
     }, 0);
@@ -246,6 +272,70 @@ export function KassaOrders({
     }, POLL_MS);
     return () => window.clearInterval(timer);
   }, [loadList]);
+
+  // Wake / network / tab focus: refresh immediately (orders created while offline).
+  useEffect(() => {
+    let lastRefreshAt = 0;
+    const refreshSoon = () => {
+      const now = Date.now();
+      if (now - lastRefreshAt < 800) return;
+      lastRefreshAt = now;
+      void loadListRef.current({ quiet: true });
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refreshSoon();
+    };
+    const onPageShow = () => refreshSoon();
+    const onOnline = () => refreshSoon();
+    const onFocus = () => refreshSoon();
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, []);
+
+  // Detect newly arrived status=new orders once (not on every poll of the same set).
+  useEffect(() => {
+    const currentNew = allOrders.filter((order) => order.status === "new");
+    const currentIds = new Set(currentNew.map((order) => order.id));
+    const known = knownNewIdsRef.current;
+
+    if (known === null) {
+      // First snapshot after load — baseline, no alert (including reconnect catch-up seed).
+      if (allOrders.length > 0 || !loading) {
+        knownNewIdsRef.current = currentIds;
+      }
+      return;
+    }
+
+    const fresh = currentNew.filter((order) => !known.has(order.id));
+    knownNewIdsRef.current = currentIds;
+
+    if (fresh.length === 0) {
+      setNewOrderAlert((current) => {
+        if (!current) return current;
+        return currentIds.has(current.id) ? current : null;
+      });
+      return;
+    }
+
+    const newest = [...fresh].sort(
+      (a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0),
+    )[0];
+    if (!newest) return;
+
+    setNewOrderAlert({ id: newest.id, code: newest.code || shortCode(newest.id) });
+    setHighlightId(newest.id);
+    playStaffOrderAlertSound();
+  }, [allOrders, loading]);
 
   // Deep link: keep «Все» so the order stays visible after status changes; jump to tab only for focus.
   useEffect(() => {
@@ -417,6 +507,52 @@ export function KassaOrders({
       </header>
 
       {headerExtra}
+
+      {newOrderAlert ? (
+        <div
+          className="mt-4 rounded-2xl border-2 border-rose-400/70 bg-rose-500/20 px-4 py-3 shadow-[0_0_0_1px_rgba(251,113,133,0.25)]"
+          role="alert"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[13px] font-extrabold tracking-[0.04em] text-rose-100 uppercase">
+                Новый заказ
+              </p>
+              <p className="mt-1 text-lg font-bold text-foreground">
+                #{newOrderAlert.code}
+              </p>
+              <p className="mt-1 text-sm text-rose-50/90">
+                Проверьте заказ и примите его в работу.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="panel-btn panel-btn-primary inline-flex min-h-11 items-center justify-center px-4 text-sm"
+                onClick={() => {
+                  unlockStaffOrderAlertSound();
+                  setFilter("new");
+                  setExpandedId(newOrderAlert.id);
+                  setHighlightId(newOrderAlert.id);
+                  setNewOrderAlert(null);
+                }}
+              >
+                Открыть
+              </button>
+              <button
+                type="button"
+                className="inline-flex min-h-11 items-center justify-center rounded-xl border border-rose-200/40 px-3 text-sm font-semibold text-rose-50"
+                onClick={() => {
+                  unlockStaffOrderAlertSound();
+                  setNewOrderAlert(null);
+                }}
+              >
+                Скрыть
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div
         className="sticky top-0 z-20 -mx-3 mt-4 border-b border-line/80 bg-background/95 px-3 py-2 backdrop-blur-md sm:-mx-6 sm:px-6"
@@ -826,6 +962,10 @@ function formatTime(iso: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function shortCode(orderId: string) {
+  return orderId.replace(/-/g, "").slice(0, 8).toUpperCase();
 }
 
 /** Build tel: href; digits-only for dialers. Empty if no usable number. */

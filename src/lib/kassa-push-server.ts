@@ -39,6 +39,7 @@ type SubRow = {
   endpoint: string;
   p256dh: string;
   auth: string;
+  kind: "cashier" | "owner";
 };
 
 /**
@@ -115,6 +116,7 @@ export async function saveKassaPushSubscription(input: {
       cashierId: shortId(input.cashierId),
       endpointHost: pushEndpointHost(endpoint),
     });
+    void nudgeKassaOrderPushAfterSubscribe(admin, input.businessId);
     return { ok: true };
   }
 
@@ -154,6 +156,7 @@ export async function saveKassaPushSubscription(input: {
       if (retryError) {
         return { ok: false, status: 503, message: "Не удалось сохранить подписку" };
       }
+      void nudgeKassaOrderPushAfterSubscribe(admin, input.businessId);
       return { ok: true };
     }
     return { ok: false, status: 503, message: "Не удалось сохранить подписку" };
@@ -163,7 +166,83 @@ export async function saveKassaPushSubscription(input: {
     cashierId: shortId(input.cashierId),
     endpointHost: pushEndpointHost(endpoint),
   });
+  void nudgeKassaOrderPushAfterSubscribe(admin, input.businessId);
   return { ok: true };
+}
+
+/**
+ * After a cashier enables push: reactivate outbox for still-new orders and run a worker wave.
+ * Does not notify accepted/done/issued (status re-check in processOneJob).
+ * Dedup: UNIQUE(order_id) + claim lock unchanged.
+ */
+export async function nudgeKassaOrderPushAfterSubscribe(
+  admin: SupabaseClient,
+  businessId: string,
+): Promise<void> {
+  if (!UUID_RE.test(businessId)) return;
+  try {
+    const { data: newOrders, error } = await admin
+      .from("orders")
+      .select("id")
+      .eq("business_id", businessId)
+      .eq("status", "new")
+      .order("created_at", { ascending: false })
+      .limit(80);
+
+    if (error) {
+      logKassaPush("nudge.list_failed", { code: error.code ?? "" }, "error");
+      return;
+    }
+
+    const orderIds = (Array.isArray(newOrders) ? newOrders : [])
+      .map((row) => (typeof row.id === "string" ? row.id : ""))
+      .filter((id) => UUID_RE.test(id));
+
+    if (orderIds.length === 0) {
+      logKassaPush("nudge.no_new_orders", { businessId: shortId(businessId) });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    // Revive jobs previously stopped for «no recipients» while order is still new.
+    const { error: reviveError } = await admin
+      .from("cashier_order_push_outbox")
+      .update({
+        status: "pending",
+        next_attempt_at: now,
+        attempt_count: 0,
+        claim_token: null,
+        processing_started_at: null,
+        last_error: "",
+        updated_at: now,
+      })
+      .eq("business_id", businessId)
+      .in("order_id", orderIds)
+      .in("status", ["pending", "sent", "failed"]);
+
+    if (reviveError) {
+      logKassaPush("nudge.revive_failed", { code: reviveError.code ?? "" }, "error");
+    }
+
+    for (const orderId of orderIds) {
+      try {
+        await admin.rpc("enqueue_cashier_order_push", {
+          p_business_id: businessId,
+          p_order_id: orderId,
+        });
+      } catch {
+        // enqueue optional if RPC missing — revive/update may still cover
+      }
+    }
+
+    logKassaPush("nudge.run", {
+      businessId: shortId(businessId),
+      newOrders: orderIds.length,
+    });
+    await processKassaOrderPushJobs(admin, { limit: Math.min(40, orderIds.length) });
+  } catch {
+    logKassaPush("nudge.exception", { businessId: shortId(businessId) }, "error");
+  }
 }
 
 /** Delete only the asserted cashier's own endpoint. */
@@ -324,31 +403,46 @@ async function processOneJob(admin: SupabaseClient, job: OutboxJob): Promise<Job
     return { outcome: "stopped", delivered: 0, gone: 0 };
   }
 
-  const subs = await loadActiveSubscriptions(admin, job.businessId);
+  const cashierSubs = await loadActiveSubscriptions(admin, job.businessId);
+  const ownerSubs = await loadOwnerSubscriptions(admin, job.businessId);
+  const subs = [...cashierSubs, ...ownerSubs];
   if (subs.length === 0) {
-    // No subscribers — do not spin forever every 30s.
-    const stopped = await markJobStopped(admin, job);
-    logKassaPush("worker.stop_no_recipients", {
-      orderId: shortId(job.orderId),
-      marked: stopped,
+    // Keep reminding while status=new: cashier/owner may enable push later.
+    // Stop only when order leaves new (trigger + status re-check above/below).
+    const { data: rescheduled } = await admin.rpc("mark_cashier_order_push_reschedule", {
+      p_job_id: job.jobId,
+      p_claim_token: job.claimToken,
+      p_reschedule_seconds: KASSA_PUSH_REMIND_INTERVAL_SEC,
     });
-    return { outcome: "stopped", delivered: 0, gone: 0 };
+    logKassaPush("worker.wait_no_recipients", {
+      orderId: shortId(job.orderId),
+      rescheduled: rescheduled === true,
+      nextInSec: KASSA_PUSH_REMIND_INTERVAL_SEC,
+    });
+    if (rescheduled !== true) {
+      return { outcome: "stopped", delivered: 0, gone: 0 };
+    }
+    return { outcome: "rescheduled", delivered: 0, gone: 0 };
   }
 
   const code = shortOrderCode(job.orderId);
-  const openPath = `/kassa/?order=${encodeURIComponent(job.orderId)}`;
   // No name/phone/comment/items — navigation + short code only.
-  const payload = JSON.stringify({
-    url: openPath,
-    orderId: job.orderId,
-    code,
-  });
+  const kassaPath = `/kassa/?order=${encodeURIComponent(job.orderId)}`;
+  const adminPath = `/admin?order=${encodeURIComponent(job.orderId)}`;
 
   let delivered = 0;
   let gone = 0;
   let softFail = false;
 
   for (const sub of subs) {
+    const openPath = sub.kind === "owner" ? adminPath : kassaPath;
+    const payload = JSON.stringify({
+      url: openPath,
+      orderId: job.orderId,
+      code,
+      audience: sub.kind,
+    });
+
     const sendResult = await sendWithTransientRetries({
       endpoint: sub.endpoint,
       p256dh: sub.p256dh,
@@ -362,15 +456,15 @@ async function processOneJob(admin: SupabaseClient, job: OutboxJob): Promise<Job
     }
 
     if (sendResult.gone) {
-      const deleted = await admin
-        .from("cashier_push_subscriptions")
-        .delete()
-        .eq("id", sub.id);
+      const table =
+        sub.kind === "owner" ? "owner_order_push_subscriptions" : "cashier_push_subscriptions";
+      const deleted = await admin.from(table).delete().eq("id", sub.id);
       if (!deleted.error) gone += 1;
       logKassaPush("send.gone", {
         subscriptionId: shortId(sub.id),
         orderId: shortId(job.orderId),
         endpointHost: pushEndpointHost(sub.endpoint),
+        kind: sub.kind,
       });
       continue;
     }
@@ -381,6 +475,7 @@ async function processOneJob(admin: SupabaseClient, job: OutboxJob): Promise<Job
       orderId: shortId(job.orderId),
       endpointHost: pushEndpointHost(sub.endpoint),
       errorCode: sendResult.errorCode || "transient",
+      kind: sub.kind,
     });
   }
 
@@ -486,6 +581,7 @@ async function loadActiveSubscriptions(
       endpoint: raw.endpoint,
       p256dh: raw.p256dh,
       auth: raw.auth,
+      kind: "cashier",
     });
   }
   return rows;
@@ -522,6 +618,86 @@ async function loadActiveSubscriptionsFallback(
       endpoint: raw.endpoint,
       p256dh: raw.p256dh,
       auth: raw.auth,
+      kind: "cashier",
+    });
+  }
+  return rows;
+}
+
+/** Owner cabinet devices (migration 88). Missing table → empty list, never throws. */
+async function loadOwnerSubscriptions(
+  admin: SupabaseClient,
+  businessId: string,
+): Promise<SubRow[]> {
+  const { data, error } = await admin
+    .from("owner_order_push_subscriptions")
+    .select("id, endpoint, p256dh, auth, owner_user_id, businesses!inner(owner_id)")
+    .eq("business_id", businessId);
+
+  if (error) {
+    if (/does not exist|schema cache|Could not find the table/i.test(error.message)) {
+      return [];
+    }
+    // Fallback without embed: filter owner_user_id against businesses.owner_id
+    return loadOwnerSubscriptionsFallback(admin, businessId);
+  }
+
+  const rows: SubRow[] = [];
+  for (const raw of Array.isArray(data) ? data : []) {
+    if (typeof raw.id !== "string") continue;
+    if (typeof raw.endpoint !== "string") continue;
+    if (typeof raw.p256dh !== "string" || typeof raw.auth !== "string") continue;
+    const biz = raw.businesses as { owner_id?: unknown } | { owner_id?: unknown }[] | null;
+    const ownerId = Array.isArray(biz)
+      ? biz[0]?.owner_id
+      : biz && typeof biz === "object"
+        ? biz.owner_id
+        : null;
+    const rowOwner = typeof raw.owner_user_id === "string" ? raw.owner_user_id : "";
+    if (typeof ownerId === "string" && rowOwner && ownerId !== rowOwner) continue;
+    rows.push({
+      id: raw.id,
+      endpoint: raw.endpoint,
+      p256dh: raw.p256dh,
+      auth: raw.auth,
+      kind: "owner",
+    });
+  }
+  return rows;
+}
+
+async function loadOwnerSubscriptionsFallback(
+  admin: SupabaseClient,
+  businessId: string,
+): Promise<SubRow[]> {
+  const { data: business } = await admin
+    .from("businesses")
+    .select("owner_id")
+    .eq("id", businessId)
+    .maybeSingle();
+  const ownerId =
+    business && typeof business.owner_id === "string" ? business.owner_id : "";
+  if (!ownerId) return [];
+
+  const { data: subs, error } = await admin
+    .from("owner_order_push_subscriptions")
+    .select("id, endpoint, p256dh, auth, owner_user_id")
+    .eq("business_id", businessId)
+    .eq("owner_user_id", ownerId);
+
+  if (error) return [];
+
+  const rows: SubRow[] = [];
+  for (const raw of Array.isArray(subs) ? subs : []) {
+    if (typeof raw.id !== "string") continue;
+    if (typeof raw.endpoint !== "string") continue;
+    if (typeof raw.p256dh !== "string" || typeof raw.auth !== "string") continue;
+    rows.push({
+      id: raw.id,
+      endpoint: raw.endpoint,
+      p256dh: raw.p256dh,
+      auth: raw.auth,
+      kind: "owner",
     });
   }
   return rows;

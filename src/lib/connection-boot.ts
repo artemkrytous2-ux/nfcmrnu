@@ -7,7 +7,8 @@ export const CONNECTION_BOOT_MESSAGE =
 
 /**
  * Tracks one boot attempt at a time: 12s timer, generation id for ignoring stale results.
- * Does not abort underlying requests — callers must ignore late responses via isCurrent().
+ * Browser Supabase clients also abort hung auth/REST via `createSupabaseFetch` (same budget).
+ * Callers must still ignore late responses via isCurrent() after retry/dispose.
  */
 export function createConnectionBootWatch(
   onTimeout: () => void,

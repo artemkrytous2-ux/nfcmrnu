@@ -68,35 +68,44 @@ export function OwnerGate() {
     });
     const loadBusiness = async (ownerId: string, attempt: number) => {
       const current = ++businessRequest.current;
-      const { data, error } = await supabase
-        .from("businesses")
-        .select("id")
-        .eq("owner_id", ownerId)
-        .maybeSingle();
+      try {
+        const { data, error } = await supabase
+          .from("businesses")
+          .select("id")
+          .eq("owner_id", ownerId)
+          .maybeSingle();
 
-      if (!active || !watch.isCurrent(attempt) || current !== businessRequest.current) return;
-      if (isConnectionError(phaseRef.current)) return;
+        if (!active || !watch.isCurrent(attempt) || current !== businessRequest.current) return;
+        if (isConnectionError(phaseRef.current)) return;
 
-      const foundId = data && typeof data.id === "string" ? data.id : null;
-      if (error) {
+        const foundId = data && typeof data.id === "string" ? data.id : null;
+        if (error) {
+          watch.disarm();
+          setBusinessId(null);
+          setGateError(CONNECTION_BOOT_MESSAGE);
+          setPhase("connectionError");
+          return;
+        }
+        if (data && !foundId) {
+          watch.disarm();
+          setBusinessId(null);
+          setGateError("Не удалось проверить заведение. Обновите страницу.");
+          setPhase("error");
+          return;
+        }
+
+        watch.disarm();
+        setGateError("");
+        setBusinessId(foundId);
+        setPhase(foundId ? "ready" : "missing");
+      } catch {
+        if (!active || !watch.isCurrent(attempt) || current !== businessRequest.current) return;
+        if (isConnectionError(phaseRef.current)) return;
         watch.disarm();
         setBusinessId(null);
         setGateError(CONNECTION_BOOT_MESSAGE);
         setPhase("connectionError");
-        return;
       }
-      if (data && !foundId) {
-        watch.disarm();
-        setBusinessId(null);
-        setGateError("Не удалось проверить заведение. Обновите страницу.");
-        setPhase("error");
-        return;
-      }
-
-      watch.disarm();
-      setGateError("");
-      setBusinessId(foundId);
-      setPhase(foundId ? "ready" : "missing");
     };
 
     const applySession = (session: Session | null, attempt: number) => {
@@ -132,9 +141,18 @@ export function OwnerGate() {
       attemptRef.current = attempt;
       setGateError("");
       setPhase("checking");
-      void supabase.auth.getSession().then(({ data }) => {
-        applySession(data.session, attempt);
-      });
+      void supabase.auth
+        .getSession()
+        .then(({ data }) => {
+          applySession(data.session, attempt);
+        })
+        .catch(() => {
+          if (!active || !watch.isCurrent(attempt)) return;
+          if (isConnectionError(phaseRef.current)) return;
+          watch.disarm();
+          setGateError(CONNECTION_BOOT_MESSAGE);
+          setPhase("connectionError");
+        });
     };
     runBootRef.current = runBoot;
 

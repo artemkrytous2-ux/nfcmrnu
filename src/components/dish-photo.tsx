@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useState } from "react";
+import { toMenuPhotoBrowserUrl } from "@/lib/photos";
 import { isSupabasePublicStorageUrl } from "@/lib/supabase-url";
 
 export function DishPhoto({
@@ -20,9 +21,11 @@ export function DishPhoto({
   sizes?: string;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [browserSrc, setBrowserSrc] = useState<string | null>(null);
+  const activeSrc = browserSrc || src;
   const failed = Boolean(src) && failedSrc === src;
-  const showImage = Boolean(src) && !failed;
-  const optimize = showImage && canOptimizeRemote(src);
+  const showImage = Boolean(activeSrc) && !failed;
+  const optimize = showImage && !browserSrc && canOptimizeRemote(src);
 
   return (
     <div className={`menu-photo relative overflow-hidden ${className}`}>
@@ -38,13 +41,20 @@ export function DishPhoto({
             priority={priority}
             decoding="async"
             className="object-cover"
-            onError={() => setFailedSrc(src)}
+            onError={() => {
+              const proxy = toMenuPhotoBrowserUrl(src);
+              if (proxy && proxy !== src) {
+                setBrowserSrc(proxy);
+                return;
+              }
+              setFailedSrc(src);
+            }}
           />
         ) : (
-          // data:/blob:/external URLs and failed-optimizer fallbacks stay as plain img.
+          // data:/blob:/proxy fallbacks stay as plain img (same-origin /sb when possible).
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={src}
+            src={activeSrc}
             alt={alt}
             className="absolute inset-0 h-full w-full object-cover"
             loading={priority ? "eager" : "lazy"}

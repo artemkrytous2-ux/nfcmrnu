@@ -3,10 +3,13 @@
 import { useEffect } from "react";
 import { ensurePwaInstallCapture } from "@/lib/pwa-install-capture";
 import { isKassaAppPath } from "@/lib/kassa-host";
+import { ensureSupabaseTransportProbe } from "@/lib/supabase-transport";
 
 // As soon as this root client module loads — before dynamic VenueInstallPrompt.
 if (typeof window !== "undefined") {
   ensurePwaInstallCapture();
+  // Non-blocking /sb vs direct probe (≤900ms). Does not await — startup stays on /sb until settled.
+  void ensureSupabaseTransportProbe();
 }
 
 const SW_URL = "/sw.js";

@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { ensurePwaInstallCapture } from "@/lib/pwa-install-capture";
+import { ensureSupabaseTransportProbe } from "@/lib/supabase-transport";
 import { isKassaAppPath } from "@/lib/kassa-host";
 
 const SW_URL = "/kassa/sw.js";
@@ -12,6 +13,7 @@ const UPDATE_MIN_INTERVAL_MS = 30_000;
 export function KassaPwaRegister({ force = false }: { force?: boolean } = {}) {
   useEffect(() => {
     ensurePwaInstallCapture();
+    void ensureSupabaseTransportProbe();
 
     if (process.env.NODE_ENV !== "production") return;
     if (!("serviceWorker" in navigator)) return;

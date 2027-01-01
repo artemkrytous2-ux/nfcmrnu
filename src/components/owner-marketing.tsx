@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { ChevronDown } from "lucide-react";
-import { menuPhotoUrl } from "@/lib/photos";
+import { menuPhotoBrowserUrl } from "@/lib/photos";
 import { type MarketingQrAssets } from "@/lib/marketing-qr";
 import { venueMarketingFileStem, venuePublicMenuUrl } from "@/lib/venue-public-url";
 import { getSupabase } from "@/lib/supabase";
@@ -209,7 +209,7 @@ export function OwnerMarketingSection({
     [slug, venueName],
   );
 
-  const customAppIconSrc = pwaIconPath.trim() ? menuPhotoUrl(pwaIconPath) : "";
+  const customAppIconSrc = pwaIconPath.trim() ? menuPhotoBrowserUrl(pwaIconPath) : "";
   const appIconSrc = customAppIconSrc || DEFAULT_PWA_ICON;
   const appTitle = (pwaName.trim() || venueName.trim() || "Приложение").slice(0, 48);
   const qrDataUrl = qrPayload?.url === menuUrl ? qrPayload.png : "";

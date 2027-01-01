@@ -53,77 +53,85 @@ export function SuperadminGate() {
 
     const confirmAccess = async (attempt: number) => {
       const current = ++accessRequest.current;
-      const { data: userData, error: userError } = await supabase.auth.getUser();
-      if (!active || !watch.isCurrent(attempt) || current !== accessRequest.current) return;
-      if (isConnectionError(phaseRef.current)) return;
+      try {
+        const { data: userData, error: userError } = await supabase.auth.getUser();
+        if (!active || !watch.isCurrent(attempt) || current !== accessRequest.current) return;
+        if (isConnectionError(phaseRef.current)) return;
 
-      if (userError || !userData.user) {
-        // Network/API failure — keep tokens; show retry. Do not treat as signed out.
-        if (userError) {
+        if (userError || !userData.user) {
+          // Network/API failure — keep tokens; show retry. Do not treat as signed out.
+          if (userError) {
+            watch.disarm();
+            setGateError(CONNECTION_BOOT_MESSAGE);
+            setPhase("connectionError");
+            return;
+          }
+          watch.disarm();
+          signedInUserId.current = null;
+          setAccountEmail("");
+          setPhase("signedOut");
+          return;
+        }
+
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData.session?.access_token;
+        if (!active || !watch.isCurrent(attempt) || current !== accessRequest.current) return;
+        if (isConnectionError(phaseRef.current)) return;
+
+        if (!token) {
+          watch.disarm();
+          signedInUserId.current = null;
+          setPhase("signedOut");
+          return;
+        }
+
+        let response: Response;
+        try {
+          response = await fetch("/api/superadmin/session", {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+          });
+        } catch {
+          if (!active || !watch.isCurrent(attempt) || current !== accessRequest.current) return;
           watch.disarm();
           setGateError(CONNECTION_BOOT_MESSAGE);
           setPhase("connectionError");
           return;
         }
-        watch.disarm();
-        signedInUserId.current = null;
-        setAccountEmail("");
-        setPhase("signedOut");
-        return;
-      }
 
-      const { data: sessionData } = await supabase.auth.getSession();
-      const token = sessionData.session?.access_token;
-      if (!active || !watch.isCurrent(attempt) || current !== accessRequest.current) return;
-      if (isConnectionError(phaseRef.current)) return;
-
-      if (!token) {
-        watch.disarm();
-        signedInUserId.current = null;
-        setPhase("signedOut");
-        return;
-      }
-
-      let response: Response;
-      try {
-        response = await fetch("/api/superadmin/session", {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-        });
-      } catch {
+        const payload = (await response.json().catch(() => null)) as { status?: SessionStatus } | null;
         if (!active || !watch.isCurrent(attempt) || current !== accessRequest.current) return;
+        if (isConnectionError(phaseRef.current)) return;
+
+        if (payload?.status === "superadmin") {
+          watch.disarm();
+          setGateError("");
+          setPhase("allowed");
+          return;
+        }
+        if (payload?.status === "forbidden") {
+          watch.disarm();
+          setGateError("");
+          setPhase("denied");
+          return;
+        }
+        if (payload?.status === "anonymous") {
+          watch.disarm();
+          signedInUserId.current = null;
+          setPhase("signedOut");
+          return;
+        }
+
         watch.disarm();
         setGateError(CONNECTION_BOOT_MESSAGE);
         setPhase("connectionError");
-        return;
-      }
-
-      const payload = (await response.json().catch(() => null)) as { status?: SessionStatus } | null;
-      if (!active || !watch.isCurrent(attempt) || current !== accessRequest.current) return;
-      if (isConnectionError(phaseRef.current)) return;
-
-      if (payload?.status === "superadmin") {
+      } catch {
+        if (!active || !watch.isCurrent(attempt) || current !== accessRequest.current) return;
+        if (isConnectionError(phaseRef.current)) return;
         watch.disarm();
-        setGateError("");
-        setPhase("allowed");
-        return;
+        setGateError(CONNECTION_BOOT_MESSAGE);
+        setPhase("connectionError");
       }
-      if (payload?.status === "forbidden") {
-        watch.disarm();
-        setGateError("");
-        setPhase("denied");
-        return;
-      }
-      if (payload?.status === "anonymous") {
-        watch.disarm();
-        signedInUserId.current = null;
-        setPhase("signedOut");
-        return;
-      }
-
-      watch.disarm();
-      setGateError(CONNECTION_BOOT_MESSAGE);
-      setPhase("connectionError");
     };
 
     const applySession = (session: Session | null, attempt: number) => {
@@ -155,9 +163,18 @@ export function SuperadminGate() {
       signedInUserId.current = null;
       setGateError("");
       setPhase("checking");
-      void supabase.auth.getSession().then(({ data }) => {
-        applySession(data.session, attempt);
-      });
+      void supabase.auth
+        .getSession()
+        .then(({ data }) => {
+          applySession(data.session, attempt);
+        })
+        .catch(() => {
+          if (!active || !watch.isCurrent(attempt)) return;
+          if (isConnectionError(phaseRef.current)) return;
+          watch.disarm();
+          setGateError(CONNECTION_BOOT_MESSAGE);
+          setPhase("connectionError");
+        });
     };
     runBootRef.current = runBoot;
 

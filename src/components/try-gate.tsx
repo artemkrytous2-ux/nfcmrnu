@@ -107,77 +107,93 @@ export function TryGate() {
 
     const loadBusiness = async (ownerId: string, attempt: number) => {
       const current = ++businessRequest.current;
-      const { data, error } = await supabase
-        .from("businesses")
-        .select("id")
-        .eq("owner_id", ownerId)
-        .maybeSingle();
+      try {
+        const { data, error } = await supabase
+          .from("businesses")
+          .select("id")
+          .eq("owner_id", ownerId)
+          .maybeSingle();
 
-      if (!active || !watch.isCurrent(attempt) || current !== businessRequest.current) return;
-      if (isConnectionError(phaseRef.current)) return;
+        if (!active || !watch.isCurrent(attempt) || current !== businessRequest.current) return;
+        if (isConnectionError(phaseRef.current)) return;
 
-      const foundId = data && typeof data.id === "string" ? data.id : null;
-      if (error) {
+        const foundId = data && typeof data.id === "string" ? data.id : null;
+        if (error) {
+          watch.disarm();
+          setGateError(CONNECTION_BOOT_MESSAGE);
+          setPhase("connectionError");
+          return;
+        }
+        if (data && !foundId) {
+          watch.disarm();
+          setGateError("Не удалось проверить заведение. Обновите страницу.");
+          setPhase("error");
+          return;
+        }
+
+        setGateError("");
+        if (foundId) {
+          watch.disarm();
+          setPhase("redirecting");
+          router.replace("/admin");
+          return;
+        }
+
+        watch.disarm();
+        const draft = readVenueDraft();
+        if (draft) {
+          setVenueName(draft.name);
+          setSlug(draft.slug);
+          setKind(draft.kind);
+          setSlugTouched(Boolean(draft.slug));
+        }
+        setPhase("needsVenue");
+      } catch {
+        if (!active || !watch.isCurrent(attempt) || current !== businessRequest.current) return;
+        if (isConnectionError(phaseRef.current)) return;
         watch.disarm();
         setGateError(CONNECTION_BOOT_MESSAGE);
         setPhase("connectionError");
-        return;
       }
-      if (data && !foundId) {
-        watch.disarm();
-        setGateError("Не удалось проверить заведение. Обновите страницу.");
-        setPhase("error");
-        return;
-      }
-
-      setGateError("");
-      if (foundId) {
-        watch.disarm();
-        setPhase("redirecting");
-        router.replace("/admin");
-        return;
-      }
-
-      watch.disarm();
-      const draft = readVenueDraft();
-      if (draft) {
-        setVenueName(draft.name);
-        setSlug(draft.slug);
-        setKind(draft.kind);
-        setSlugTouched(Boolean(draft.slug));
-      }
-      setPhase("needsVenue");
     };
 
     const applyAuthenticated = async (session: Session, attempt: number) => {
-      const { data: userData, error: userError } = await supabase.auth.getUser();
-      if (!active || !watch.isCurrent(attempt)) return;
-      if (isConnectionError(phaseRef.current)) return;
+      try {
+        const { data: userData, error: userError } = await supabase.auth.getUser();
+        if (!active || !watch.isCurrent(attempt)) return;
+        if (isConnectionError(phaseRef.current)) return;
 
-      if (userError) {
+        if (userError) {
+          watch.disarm();
+          setGateError(CONNECTION_BOOT_MESSAGE);
+          setPhase("connectionError");
+          return;
+        }
+        if (!userData.user || userData.user.id !== session.user.id) {
+          watch.disarm();
+          clearSignedInUser();
+          accessTokenRef.current = null;
+          setAccountEmail("");
+          setGateError("Сессия не подтверждена. Войдите снова.");
+          setPhase("signedOut");
+          return;
+        }
+
+        accessTokenRef.current = session.access_token;
+        setAccountEmail(userData.user.email ?? session.user.email ?? "");
+        if (signedInUserIdRef.current === userData.user.id) return;
+
+        rememberSignedInUser(userData.user.id);
+        setPhase("checkingBusiness");
+        watch.kick(attempt);
+        void loadBusiness(userData.user.id, attempt);
+      } catch {
+        if (!active || !watch.isCurrent(attempt)) return;
+        if (isConnectionError(phaseRef.current)) return;
         watch.disarm();
         setGateError(CONNECTION_BOOT_MESSAGE);
         setPhase("connectionError");
-        return;
       }
-      if (!userData.user || userData.user.id !== session.user.id) {
-        watch.disarm();
-        clearSignedInUser();
-        accessTokenRef.current = null;
-        setAccountEmail("");
-        setGateError("Сессия не подтверждена. Войдите снова.");
-        setPhase("signedOut");
-        return;
-      }
-
-      accessTokenRef.current = session.access_token;
-      setAccountEmail(userData.user.email ?? session.user.email ?? "");
-      if (signedInUserIdRef.current === userData.user.id) return;
-
-      rememberSignedInUser(userData.user.id);
-      setPhase("checkingBusiness");
-      watch.kick(attempt);
-      void loadBusiness(userData.user.id, attempt);
     };
 
     const applySession = (session: Session | null, attempt: number) => {
@@ -205,13 +221,21 @@ export function TryGate() {
       setPhase("checking");
 
       void (async () => {
-        await establishTrySession();
-        if (!active || !watch.isCurrent(attempt)) return;
-        if (isConnectionError(phaseRef.current)) return;
-        const { data } = await supabase.auth.getSession();
-        if (!active || !watch.isCurrent(attempt)) return;
-        if (isConnectionError(phaseRef.current)) return;
-        applySession(data.session, attempt);
+        try {
+          await establishTrySession();
+          if (!active || !watch.isCurrent(attempt)) return;
+          if (isConnectionError(phaseRef.current)) return;
+          const { data } = await supabase.auth.getSession();
+          if (!active || !watch.isCurrent(attempt)) return;
+          if (isConnectionError(phaseRef.current)) return;
+          applySession(data.session, attempt);
+        } catch {
+          if (!active || !watch.isCurrent(attempt)) return;
+          if (isConnectionError(phaseRef.current)) return;
+          watch.disarm();
+          setGateError(CONNECTION_BOOT_MESSAGE);
+          setPhase("connectionError");
+        }
       })();
     };
     runBootRef.current = runBoot;

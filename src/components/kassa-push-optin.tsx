@@ -10,7 +10,6 @@ import {
   listenKassaPushSubscriptionChange,
   subscribeKassaPush,
   syncKassaPushSubscription,
-  unsubscribeKassaPush,
   type KassaPushFailReason,
 } from "@/lib/kassa-push-client";
 import { getKassaAccessToken } from "@/lib/kassa-session";
@@ -19,11 +18,13 @@ type Props = {
   enabled: boolean;
 };
 
-type UiStatus = "checking" | "prompt" | "active" | "broken" | "hidden";
+type UiStatus = "checking" | "prompt" | "broken" | "hidden";
 
 /**
- * Soft opt-in after KassaGate ready. Permission only after user taps «Включить».
- * Shows «включены» only when local SW subscription + server row are both active.
+ * Soft opt-in after KassaGate ready.
+ * UI clone of the guest ready-push sheet in `order-cart.tsx` (`showPushSheet`):
+ * fixed top dialog, same chrome/classes/buttons/mobile stack — kassa copy only.
+ * Permission only after «Включить уведомления». No sheet when subscription is active.
  */
 export function KassaPushOptIn({ enabled }: Props) {
   const [ui, setUi] = useState<UiStatus>("checking");
@@ -49,26 +50,22 @@ export function KassaPushOptIn({ enabled }: Props) {
     const status = await getKassaPushStatus(token);
     if (status.permission === "denied" || status.permission === "unsupported") {
       setUi("hidden");
-      setMessage(
-        status.permission === "denied"
-          ? kassaPushFailMessage("denied")
-          : kassaPushFailMessage("unsupported"),
-      );
-      return;
-    }
-
-    if (status.active) {
-      setUi("active");
       setMessage("");
       return;
     }
 
-    // Permission granted but subscription missing/broken — do not claim «включены».
+    if (status.active) {
+      setUi("hidden");
+      setMessage("");
+      return;
+    }
+
+    // Permission granted but subscription missing/broken — offer restore (ignore dismiss).
     if (status.permission === "granted" && (!status.local || !status.serverActive)) {
       setUi("broken");
       setMessage(
         !status.local
-          ? "Разрешение есть, но подписка кассы не создана. Нажмите «Исправить»."
+          ? "Подписка кассы потерялась. Включите уведомления снова."
           : kassaPushFailMessage("inactive"),
       );
       return;
@@ -121,12 +118,13 @@ export function KassaPushOptIn({ enabled }: Props) {
       const token = await getKassaAccessToken();
       if (!token) {
         setMessage(kassaPushFailMessage("auth"));
+        setUi("broken");
         setPending(false);
         return;
       }
       const result = await subscribeKassaPush(token);
       if (result.ok) {
-        setUi("active");
+        setUi("hidden");
         setMessage("");
         setPending(false);
         return;
@@ -134,7 +132,7 @@ export function KassaPushOptIn({ enabled }: Props) {
       if (result.reason === "denied") {
         dismissKassaPushPrompt();
         setUi("hidden");
-        setMessage(result.message);
+        setMessage("");
         setPending(false);
         return;
       }
@@ -147,76 +145,72 @@ export function KassaPushOptIn({ enabled }: Props) {
     setPending(false);
   }, []);
 
-  const disable = useCallback(async () => {
-    setPending(true);
-    const token = await getKassaAccessToken();
-    await unsubscribeKassaPush(token);
-    setUi("prompt");
-    setMessage("Уведомления отключены на этом устройстве");
-    setPending(false);
-  }, []);
-
   const dismiss = () => {
     dismissKassaPushPrompt();
     setUi("hidden");
+    setMessage("");
   };
 
   if (!enabled || ui === "hidden" || ui === "checking") {
     return null;
   }
 
+  const description =
+    ui === "broken"
+      ? "Подписка потерялась — восстановите, чтобы снова получать новые заказы на телефон."
+      : "Включите уведомления, чтобы получать новые заказы на телефон.";
+
+  // Markup/classes mirrored from guest `showPushSheet` in order-cart.tsx (no separate icon / CSS keyframes there).
   return (
-    <div className="mt-4">
-      <div className="rounded-2xl border border-accent/30 bg-card px-4 py-3">
-        <p className="text-sm font-semibold text-foreground">Новые заказы на телефон</p>
-        <p className="mt-1 text-sm leading-5 text-muted">
-          Push кассы работает через Service Worker `/kassa/` — даже когда приложение свёрнуто
-          (если Android/Chrome разрешают доставку).
-        </p>
-
-        {ui === "active" ? (
-          <p className="mt-2 text-sm font-semibold text-accent" role="status">
-            Уведомления включены и подтверждены на сервере
-          </p>
-        ) : null}
-
+    <div className="pointer-events-none fixed inset-x-0 top-0 z-[45] flex justify-center px-3 pt-[max(0.5rem,env(safe-area-inset-top))]">
+      <div
+        role="dialog"
+        aria-modal="false"
+        aria-labelledby="kassa-push-optin-title"
+        className="pointer-events-auto w-full max-w-[440px] rounded-2xl border border-line bg-background/95 px-3 py-2.5 shadow-lg backdrop-blur-md"
+      >
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <h3
+              id="kassa-push-optin-title"
+              className="text-sm font-semibold leading-5 text-foreground break-words"
+            >
+              Уведомления о новых заказах
+            </h3>
+            <p className="mt-1 text-xs leading-4 text-muted break-words">{description}</p>
+          </div>
+          <button
+            type="button"
+            aria-label="Закрыть предложение уведомлений"
+            disabled={pending}
+            onClick={dismiss}
+            className="grid size-9 shrink-0 place-items-center rounded-full border border-line text-lg leading-none text-muted disabled:opacity-60"
+          >
+            ×
+          </button>
+        </div>
         {message ? (
-          <p className="panel-danger-text mt-2 text-sm" role="alert">
+          <p className="menu-danger mt-2 text-xs leading-4 break-words" role="status">
             {message}
           </p>
         ) : null}
-
-        <div className="mt-3 flex flex-wrap gap-2">
-          {ui === "prompt" || ui === "broken" ? (
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => void enable()}
-              className="panel-btn panel-btn-primary min-h-11 px-4"
-            >
-              {pending ? "Подключаем…" : ui === "broken" ? "Исправить" : "Включить"}
-            </button>
-          ) : null}
-          {ui === "active" ? (
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => void disable()}
-              className="min-h-11 rounded-xl border border-line px-3 text-sm font-semibold text-muted"
-            >
-              Отключить
-            </button>
-          ) : null}
-          {ui === "prompt" ? (
-            <button
-              type="button"
-              disabled={pending}
-              onClick={dismiss}
-              className="min-h-11 rounded-xl px-3 text-sm font-semibold text-muted"
-            >
-              Не сейчас
-            </button>
-          ) : null}
+        <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => void enable()}
+            className="menu-on-accent flex min-h-11 w-full shrink-0 flex-1 items-center justify-center rounded-full bg-accent px-4 py-2.5 text-sm font-semibold disabled:opacity-60 sm:min-w-0"
+          >
+            {pending ? "Подключаем…" : "Включить уведомления"}
+          </button>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={dismiss}
+            className="flex min-h-11 w-full shrink-0 flex-1 items-center justify-center rounded-full border border-line px-4 py-2.5 text-sm font-medium text-foreground disabled:opacity-60 sm:min-w-0"
+          >
+            Не сейчас
+          </button>
         </div>
       </div>
     </div>

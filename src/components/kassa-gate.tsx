@@ -464,6 +464,8 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
     <div>
       <KassaPwaRegister />
       <KassaInstallPrompt enabled />
+      {/* Same placement idea as guest ready-push sheet: overlay sibling, not in-page card. */}
+      <KassaPushOptIn enabled />
       <KassaOrders
         venueName={phase.cashier.venueName}
         cashierLabel={phase.cashier.displayName.trim() || phase.cashier.login}
@@ -488,7 +490,6 @@ export function KassaGate({ initialLoginHint = "" }: { initialLoginHint?: string
           })();
         }}
         onDisabled={(message) => setPhase({ kind: "disabled", message })}
-        headerExtra={<KassaPushOptIn enabled />}
       />
     </div>
   );

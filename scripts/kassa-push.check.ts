@@ -129,8 +129,29 @@ const telegramWorker = read("src/app/api/internal/telegram-order-notifications/r
 assert(telegramWorker.includes("TELEGRAM_ORDER_NOTIFY_CRON_SECRET"), "telegram secret intact");
 
 const optin = read("src/components/kassa-push-optin.tsx");
-assert(optin.includes("Включить"), "opt-in CTA");
+assert(optin.includes("Включить уведомления"), "opt-in CTA");
 assert(optin.includes("subscribeKassaPush"), "subscribe helper");
+assert(optin.includes('role="dialog"'), "floating opt-in dialog");
+assert(optin.includes("Уведомления о новых заказах"), "opt-in title");
+assert(!optin.includes("Новые заказы на телефон"), "no static card title");
+assert(
+  optin.includes(
+    "pointer-events-none fixed inset-x-0 top-0 z-[45] flex justify-center px-3 pt-[max(0.5rem,env(safe-area-inset-top))]",
+  ),
+  "guest sheet outer chrome",
+);
+assert(
+  optin.includes(
+    "pointer-events-auto w-full max-w-[440px] rounded-2xl border border-line bg-background/95 px-3 py-2.5 shadow-lg backdrop-blur-md",
+  ),
+  "guest sheet card chrome",
+);
+assert(optin.includes("menu-on-accent"), "guest primary button tone");
+assert(optin.includes("flex flex-col gap-2 sm:flex-row"), "guest mobile button stack");
+
+const guestCart = read("src/components/order-cart.tsx");
+assert(guestCart.includes('id="guest-push-optin-title"'), "guest sample sheet intact");
+assert(guestCart.includes("Получать уведомления о готовности заказа и скидках"), "guest sample copy intact");
 
 const client = read("src/lib/kassa-push-client.ts");
 assert(client.includes("Notification.requestPermission"), "permission after gesture");
@@ -171,14 +192,20 @@ assert(!adminSw.includes("ВАШ ЗАКАЗ ГОТОВ"), "owner sw not guest co
 assert(!adminSw.includes("venue_marketing"), "owner sw not marketing");
 
 const optinFull = read("src/components/kassa-push-optin.tsx");
-assert(optinFull.includes("подтверждены на сервере"), "enabled only when verified");
+assert(optinFull.includes('setUi("hidden")'), "hide sheet when push active / after enable");
+assert(optinFull.includes('setUi("broken")'), "broken subscription restore");
+assert(optinFull.includes("Подписка"), "restore copy when subscription lost");
+assert(!optinFull.includes("подтверждены на сервере"), "no persistent enabled card");
 assert(!optinFull.includes("StaffSoundEnableButton"), "no in-app sound CTA");
 assert(!optinFull.includes("staff-order-alert-sound"), "no sound import in opt-in");
-assert(optinFull.includes("Исправить"), "broken subscription repair");
+assert(!optinFull.includes("unsubscribeKassaPush"), "no disable CTA in opt-in sheet");
+assert(optinFull.includes("Не сейчас"), "dismiss CTA");
+assert(optinFull.includes("dismissKassaPushPrompt"), "dismiss persists");
 
 const gate = read("src/components/kassa-gate.tsx");
 assert(gate.includes("unsubscribeKassaPush"), "logout removes sub");
 assert(gate.includes("KassaPushOptIn"), "opt-in in ready");
+assert(!gate.includes("headerExtra={<KassaPushOptIn"), "opt-in not static header card");
 
 const ordersUi = read("src/components/kassa-orders.tsx");
 assert(ordersUi.includes("highlightId"), "deep link highlight");

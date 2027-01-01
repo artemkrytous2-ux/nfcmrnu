@@ -8,7 +8,7 @@ import { ensureSupabaseTransportProbe } from "@/lib/supabase-transport";
 // As soon as this root client module loads — before dynamic VenueInstallPrompt.
 if (typeof window !== "undefined") {
   ensurePwaInstallCapture();
-  // Non-blocking /sb vs direct probe (≤900ms). Does not await — startup stays on /sb until settled.
+  // Transport probe: skipped on /m/* inside ensureSupabaseTransportProbe; reused via sessionStorage TTL elsewhere.
   void ensureSupabaseTransportProbe();
 }
 

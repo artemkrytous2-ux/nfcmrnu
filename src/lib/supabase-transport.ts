@@ -11,6 +11,8 @@ import { getSupabasePublicUrl, SUPABASE_PROJECT_URL } from "@/lib/supabase-url";
  * - Default until probe finishes: `proxy` (`/sb`).
  * - No automatic retry of POST/PATCH/PUT/DELETE on the other transport
  *   (avoids duplicate guest/owner writes if a switch happens mid-flight).
+ * - Guest `/m/*` and `/tg/m/*` stay on `/sb` without dual-origin probe (SSR/API).
+ * - Successful probe results are reused from sessionStorage for a limited TTL.
  *
  * If `nfcmenu.pro` itself is unreachable, this module cannot help — HTML/JS
  * never load; fix DNS/hosting/VPN routing to the site first.
@@ -20,6 +22,9 @@ export type SupabaseTransport = "direct" | "proxy";
 
 /** Wall-clock budget for the startup probe (both targets in parallel). */
 export const SUPABASE_TRANSPORT_PROBE_MS = 900;
+
+/** Reuse a sticky probe result across reloads within this window. */
+export const SUPABASE_TRANSPORT_PROBE_TTL_MS = 6 * 60 * 60 * 1000;
 
 const HINT_KEY = "nfcmenu:supabase-transport-v1";
 
@@ -46,8 +51,23 @@ export function getSupabaseTransport(): SupabaseTransport {
   return activeTransport;
 }
 
+/** Guest venue menu surfaces — no browser transport probe needed. */
+export function isGuestPublicMenuPath(pathname?: string): boolean {
+  const path =
+    pathname ??
+    (typeof window !== "undefined" && window.location?.pathname
+      ? window.location.pathname
+      : "");
+  return (
+    path === "/m" ||
+    path.startsWith("/m/") ||
+    path === "/tg/m" ||
+    path.startsWith("/tg/m/")
+  );
+}
+
 /**
- * Kick a non-blocking probe. Resolves with the sticky transport.
+ * Kick a non-blocking probe when needed. Resolves with the sticky transport.
  * Safe to call many times; does not delay first paint beyond the caller awaiting it.
  */
 export function ensureSupabaseTransportProbe(
@@ -58,25 +78,27 @@ export function ensureSupabaseTransportProbe(
   }
   if (probePromise) return probePromise;
 
-  // Optional same-tab hint — still re-validated by the probe below.
-  try {
-    const hint = window.sessionStorage.getItem(HINT_KEY);
-    if (hint === "direct" || hint === "proxy") {
-      activeTransport = hint;
-    }
-  } catch {
-    // private mode / blocked storage
+  // Guest menus use SSR + same-origin APIs; keep /sb and skip dual probe.
+  if (isGuestPublicMenuPath()) {
+    activeTransport = "proxy";
+    probeStarted = true;
+    probePromise = Promise.resolve("proxy");
+    return probePromise;
+  }
+
+  const cached = readStoredTransport();
+  if (cached) {
+    activeTransport = cached;
+    probeStarted = true;
+    probePromise = Promise.resolve(cached);
+    return probePromise;
   }
 
   probeStarted = true;
   probePromise = runTransportProbe(publishableKey)
     .then((chosen) => {
       activeTransport = chosen;
-      try {
-        window.sessionStorage.setItem(HINT_KEY, chosen);
-      } catch {
-        // ignore
-      }
+      writeStoredTransport(chosen);
       return chosen;
     })
     .catch(() => {
@@ -115,6 +137,38 @@ export function rewriteSupabaseRequestUrl(rawUrl: string): string {
     return `${proxy}${rawUrl.slice(direct.length)}`;
   }
   return rawUrl;
+}
+
+function readStoredTransport(): SupabaseTransport | null {
+  try {
+    const raw = window.sessionStorage.getItem(HINT_KEY);
+    if (!raw) return null;
+
+    // Legacy plain value from c0d25fb — upgrade to TTL record without re-probing.
+    if (raw === "direct" || raw === "proxy") {
+      writeStoredTransport(raw);
+      return raw;
+    }
+
+    const parsed = JSON.parse(raw) as { transport?: unknown; at?: unknown };
+    if (parsed.transport !== "direct" && parsed.transport !== "proxy") return null;
+    if (typeof parsed.at !== "number" || !Number.isFinite(parsed.at)) return null;
+    if (Date.now() - parsed.at > SUPABASE_TRANSPORT_PROBE_TTL_MS) return null;
+    return parsed.transport;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredTransport(transport: SupabaseTransport) {
+  try {
+    window.sessionStorage.setItem(
+      HINT_KEY,
+      JSON.stringify({ transport, at: Date.now() }),
+    );
+  } catch {
+    // private mode / blocked storage
+  }
 }
 
 async function runTransportProbe(publishableKey?: string): Promise<SupabaseTransport> {
